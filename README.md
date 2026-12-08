@@ -30,6 +30,19 @@ install it (`openjdk-25-jre-headless` for current releases).
 - **Settings:** a form for `server.properties` with switches, drop-downs and number
   fields, plus search. Comments and the layout of the file are kept, and a
   `server.properties.bak` copy is written on each save.
+- **Packs:** add data packs, behavior packs and resource packs to a server from files
+  (`.zip`, `.mcpack`, `.mcaddon`) or folders, by button or drag and drop. The app works
+  out what each pack is, puts it where that edition needs it, and lets you turn packs on
+  and off or remove them (removed packs go to the trash).
+  - *Java data packs* go in `<world>/datapacks/`. Packs you turn off move to
+    `datapacks-disabled/<world>/`. While the server runs, the app runs `/reload` after a change.
+  - *Java resource packs*: a Java server can only send players a download link for one pack,
+    so the app keeps your packs in `resourcepacks/` and you pick the one to send. The app
+    can share it from this computer while the server runs (default TCP port 25580), or use a
+    download link you provide. It fills in `resource-pack` and `resource-pack-sha1`.
+  - *Bedrock behavior and resource packs* are unpacked into `behavior_packs/` and
+    `resource_packs/`, and listed in the world's `world_behavior_packs.json` /
+    `world_resource_packs.json`. Changes apply after a restart.
 - **Maintenance:** update the server to the newest release (worlds and settings are
   kept) and back up the world (`backups/*.tar.gz`).
 

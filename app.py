@@ -16,7 +16,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import core  # noqa: E402
+import packs  # noqa: E402
 from core import State, ui  # noqa: E402
+from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
@@ -170,6 +172,10 @@ DESCS = {
     "player-idle-timeout": "Kick players idle for this many minutes (0 = never).",
     "enable-command-block": "Allow command blocks to run.",
     "max-world-size": "Maximum world border radius in blocks.",
+    "resource-pack": "Download link for the resource pack. Filled in by the app when you choose a pack "
+                     "on the Packs tab.",
+    "resource-pack-sha1": "Checksum of the resource pack. Filled in by the app from the Packs tab.",
+    "require-resource-pack": "Disconnect players who decline the server's resource pack.",
 }
 
 ENUMS = {
@@ -207,17 +213,6 @@ def fmt_duration(sec):
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}"
-
-
-def lan_ip():
-    """This computer's address on the local network (no traffic is sent)."""
-    import socket
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            return s.getsockname()[0]
-    except OSError:
-        return "this computer's IP address"
 
 
 def open_path(path):
@@ -891,6 +886,431 @@ class SettingsView(Gtk.Box):
 
 
 # --------------------------------------------------------------------------
+# Packs page
+# --------------------------------------------------------------------------
+
+
+def fmt_size(n):
+    return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, n // 1024)} KB"
+
+
+class PacksView(Gtk.Box):
+    """Add, turn on/off and remove data packs, behavior packs and resource packs."""
+
+    def __init__(self, win):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.win = win
+        self.ctrl = None
+        self.page = None
+        self._busy = False
+        self._refresh_pending = False
+
+        bar = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
+        hint = Gtk.Label(xalign=0, hexpand=True, wrap=True,
+                         label="Add pack files (.zip, .mcpack, .mcaddon) or pack folders, or drop them here. "
+                               "The app works out what kind of pack each one is.")
+        hint.add_css_class("dim-label")
+        bar.append(hint)
+        self.files_btn = Gtk.Button(child=Adw.ButtonContent(label="Add Files…", icon_name="document-open-symbolic"))
+        self.files_btn.add_css_class("suggested-action")
+        self.files_btn.connect("clicked", lambda *_: self._choose(False))
+        self.folder_btn = Gtk.Button(child=Adw.ButtonContent(label="Add Folders…", icon_name="folder-open-symbolic"))
+        self.folder_btn.connect("clicked", lambda *_: self._choose(True))
+        bar.append(self.folder_btn)
+        bar.append(self.files_btn)
+        self.append(bar)
+        self.append(Gtk.Separator())
+
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", self._on_drop)
+        self.add_controller(drop)
+
+    # ---- building ----------------------------------------------------------
+    def load(self, ctrl, force=False):
+        if ctrl is self.ctrl and not force:
+            return
+        self.ctrl = ctrl
+        if self.page:
+            self.remove(self.page)
+        self.page = Adw.PreferencesPage(vexpand=True)
+        self.append(self.page)
+        if ctrl is None:
+            return
+        try:
+            if ctrl.is_java:
+                self._build_java()
+            else:
+                self._build_bedrock()
+        except OSError as e:
+            g = Adw.PreferencesGroup(title="Packs")
+            g.add(Adw.ActionRow(title="Could not read the pack folders", subtitle=str(e)))
+            self.page.add(g)
+        self._sync_buttons()
+
+    def refresh(self):
+        """Rebuild soon (not from inside a widget's own signal handler)."""
+        if self._refresh_pending:
+            return
+        self._refresh_pending = True
+
+        def do():
+            self._refresh_pending = False
+            self.load(self.ctrl, force=True)
+            return False
+        GLib.idle_add(do)
+
+    def _sync_buttons(self):
+        ok = bool(self.ctrl) and not self._busy
+        self.files_btn.set_sensitive(ok)
+        self.folder_btn.set_sensitive(ok)
+
+    def _rel(self, path):
+        return os.path.relpath(path, self.ctrl.directory)
+
+    def _empty_row(self, text):
+        r = Adw.ActionRow(title=text)
+        r.add_css_class("dim-label")
+        return r
+
+    def _pack_row(self, title, subtitle, on=None, on_toggle=None, on_remove=None):
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        row.set_use_markup(False)
+        row.set_subtitle_lines(2)
+        row.set_tooltip_text(subtitle)
+        if on_toggle:
+            sw = Gtk.Switch(active=on, valign=Gtk.Align.CENTER, tooltip_text="Turn this pack on or off")
+            sw.connect("notify::active", lambda s, *_: on_toggle(s.get_active()))
+            row.add_suffix(sw)
+            row.set_activatable_widget(sw)
+        if on_remove:
+            rb = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text="Remove this pack (moved to the trash)")
+            rb.add_css_class("flat")
+            rb.connect("clicked", lambda *_: on_remove())
+            row.add_suffix(rb)
+        return row
+
+    def _build_java(self):
+        c = self.ctrl
+        pm = c.packs
+
+        g = Adw.PreferencesGroup(
+            title="Data packs",
+            description=f"Kept in {self._rel(pm.datapack_dir())}. Packs you turn off move to "
+                        f"{self._rel(pm.disabled_dir())}. While the server runs, changes apply at once "
+                        "(the app runs /reload); otherwise at the next start. Packs that change world "
+                        "generation only affect new worlds and chunks nobody has visited yet.")
+        items = pm.list_datapacks()
+        if not items:
+            g.add(self._empty_row("No data packs yet"))
+        for it in items:
+            sub = it["desc"] or ("zip file" if it["zip"] else "folder")
+            g.add(self._pack_row(it["name"], sub, it["enabled"],
+                                 lambda on, it=it: self._toggle_datapack(it, on),
+                                 lambda it=it: self._remove(it["name"], lambda: self._remove_datapack(it))))
+        self.page.add(g)
+
+        g = Adw.PreferencesGroup(
+            title="Resource pack",
+            description="A Java server can't install a resource pack: it sends players a download link "
+                        "when they join, and only one pack. Pick the pack to send. "
+                        "This takes effect the next time the server starts.")
+        rps = pm.list_java_rps()
+        none_btn = Gtk.CheckButton(active=not any(r["active"] for r in rps), valign=Gtk.Align.CENTER)
+        none_row = Adw.ActionRow(title="No resource pack", subtitle="Players use their own packs.")
+        none_row.add_prefix(none_btn)
+        none_row.set_activatable_widget(none_btn)
+        none_btn.connect("toggled", lambda b: b.get_active() and self._set_active_rp(""))
+        g.add(none_row)
+        for r in rps:
+            sub = " · ".join(x for x in (r["desc"], fmt_size(r["size"])) if x)
+            row = self._pack_row(r["name"], sub,
+                                 on_remove=lambda r=r: self._remove(r["name"], lambda: self._remove_rp(r)))
+            cb = Gtk.CheckButton(active=r["active"], valign=Gtk.Align.CENTER, group=none_btn)
+            cb.connect("toggled", lambda b, n=r["name"]: b.get_active() and self._set_active_rp(n))
+            row.add_prefix(cb)
+            row.set_activatable_widget(cb)
+            g.add(row)
+        self.page.add(g)
+        self._build_java_sending()
+
+    def _build_java_sending(self):
+        c, cfg, pm = self.ctrl, self.ctrl.cfg, self.ctrl.packs
+        self._ensure_port()
+        host = cfg.get("rp_mode", "host") == "host"
+        g = Adw.PreferencesGroup(title="How players download it")
+        mode = Adw.ComboRow(title="Download from", model=Gtk.StringList.new(
+            ["This computer (the app shares the file)", "My own download link"]))
+        mode.set_selected(0 if host else 1)
+        mode.connect("notify::selected", lambda r, *_: (
+            self._set_cfg("rp_mode", "host" if r.get_selected() == 0 else "url"), self.refresh()))
+        g.add(mode)
+        if host:
+            port = Adw.SpinRow.new_with_range(1024, 65535, 1)
+            port.set_title("Port for sharing the pack (TCP)")
+            port.set_value(pm.host_port())
+            port.connect("notify::value", lambda r, *_: self._set_cfg("rp_port", int(r.get_value())))
+            g.add(port)
+            addr = Adw.EntryRow(title=f"Address players use (empty = this computer's LAN address, {lan_ip()})")
+            addr.set_text(cfg.get("rp_address", ""))
+            addr.set_show_apply_button(True)
+            addr.connect("apply", lambda r: (self._set_cfg("rp_address", r.get_text().strip()), self.refresh()))
+            g.add(addr)
+            p = pm.host_port()
+            info = Adw.ActionRow(
+                title=f"Players download from http://{pm.host_address()}:{p}/…",
+                subtitle=f"Shared only while the server runs. For players outside your network, forward TCP "
+                         f"port {p} on your router and set the address to your public IP or domain name. "
+                         f"If the ufw firewall is enabled: sudo ufw allow {p}/tcp")
+            info.set_use_markup(False)
+            info.set_subtitle_lines(4)
+            info.set_subtitle_selectable(True)
+            g.add(info)
+        else:
+            url = Adw.EntryRow(title="Direct download link to the same .zip file")
+            url.set_text(cfg.get("rp_url", ""))
+            url.set_show_apply_button(True)
+            url.connect("apply", lambda r: self._set_cfg("rp_url", r.get_text().strip()))
+            g.add(url)
+            info = Adw.ActionRow(
+                title="Upload the chosen pack somewhere that gives a direct link",
+                subtitle="The link must download the exact file chosen above: the app sends players its "
+                         "checksum, and a different file will be rejected.")
+            info.set_subtitle_lines(3)
+            g.add(info)
+        g.add(self._prop_switch("require-resource-pack", "Players must accept the pack",
+                                "Players who decline it are disconnected."))
+        self.page.add(g)
+
+    def _build_bedrock(self):
+        pm = self.ctrl.packs
+        for kind, title, desc in (
+                (packs.BEHAVIOR, "Behavior packs",
+                 "Bedrock's version of data packs. Kept in behavior_packs and listed in the world's "
+                 "world_behavior_packs.json. Restart the server to apply changes. Packs that need "
+                 "experiments (such as Beta APIs) only work in a world created with those turned on."),
+                (packs.RESOURCE, "Resource packs",
+                 "Kept in resource_packs and listed in the world's world_resource_packs.json. The server "
+                 "sends them to players when they join. Restart the server to apply changes.")):
+            g = Adw.PreferencesGroup(title=title, description=desc)
+            items = pm.list_bedrock(kind)
+            if not items:
+                g.add(self._empty_row(f"No {title.lower()} yet"))
+            for it in items:
+                ver = ".".join(map(str, it["version"]))
+                if it["missing"]:
+                    sub = f"Missing: its folder {it['folder']} was deleted. Remove it from the list."
+                    row = self._pack_row(it["name"], sub, on_remove=lambda it=it: self._remove_bedrock(it))
+                    row.add_css_class("error")
+                else:
+                    sub = " · ".join(x for x in (it["desc"], f"version {ver}") if x)
+                    row = self._pack_row(
+                        it["name"], sub, it.get("enabled", True),
+                        lambda on, it=it: self._toggle_bedrock(it, on),
+                        lambda it=it: self._remove(it["name"], lambda: self._remove_bedrock(it)))
+                g.add(row)
+            if kind == packs.RESOURCE:
+                g.add(self._prop_switch("texturepack-required", "Players must accept resource packs",
+                                        "Players who decline them can't join."))
+            self.page.add(g)
+
+    def _prop_switch(self, key, title, subtitle):
+        c = self.ctrl
+        val = (c.props.get(key) or "false").strip().lower() == "true"
+        row = Adw.SwitchRow(title=title, subtitle=f"{subtitle} ({key} in server.properties)", active=val)
+
+        def changed(r, *_):
+            try:
+                c.props.save({key: "true" if r.get_active() else "false"})
+            except OSError as e:
+                return self.win.toast(f"Could not save: {e}")
+            c.info(f"Set {key}={'true' if r.get_active() else 'false'} in server.properties.")
+            self.win.settings.maybe_reload()
+            self._applied_at_start()
+        row.connect("notify::active", changed)
+        return row
+
+    # ---- actions -----------------------------------------------------------
+    def _set_cfg(self, key, val):
+        if self.ctrl:
+            self.ctrl.cfg[key] = val
+            self.win.cfg.save()
+
+    def _ensure_port(self):
+        cfg = self.ctrl.cfg
+        if cfg.get("rp_port"):
+            return
+        used = {s.get("rp_port") for s in self.win.cfg.servers}
+        port = packs.DEFAULT_HOST_PORT
+        while port in used:
+            port += 1
+        self._set_cfg("rp_port", port)
+
+    def _guard(self):
+        if not self.ctrl:
+            return False
+        if self.ctrl.state == State.BUSY or self._busy:
+            self.win.toast("Wait for the current task to finish.")
+            self.refresh()
+            return False
+        return True
+
+    def _applied_at_start(self, what="Saved"):
+        if self.ctrl.is_active():
+            self.win.toast(f"{what}. Restart the server to apply it.")
+        else:
+            self.win.toast(f"{what}. It applies when the server starts.")
+
+    def _toggle_datapack(self, item, on):
+        if not self._guard():
+            return
+        try:
+            self.ctrl.packs.set_datapack_enabled(item, on)
+        except OSError as e:
+            self.win.toast(f"Could not move the pack: {e}")
+            return self.refresh()
+        self._datapacks_changed(f"Data pack {item['name']} turned {'on' if on else 'off'}")
+
+    def _datapacks_changed(self, msg):
+        c = self.ctrl
+        c.info(msg + ".")
+        if c.state == State.RUNNING:
+            c.send("reload")
+            self.win.toast(msg + ". Data packs reloaded.")
+        elif c.is_active():
+            self.win.toast(msg + ". Run reload once the server is up.")
+        else:
+            self.win.toast(msg + ". It applies when the server starts.")
+        self.refresh()
+
+    def _remove(self, name, do):
+        if self._guard():
+            confirm(self.win, f"Remove {name}?", "The pack is moved to the trash.", "Remove", do, destructive=True)
+
+    def _remove_datapack(self, item):
+        try:
+            packs.remove_path(item["path"])
+        except OSError as e:
+            return self.win.toast(f"Could not remove the pack: {e}")
+        if item["enabled"]:
+            self._datapacks_changed(f"Data pack {item['name']} removed")
+        else:
+            self.ctrl.info(f"Data pack {item['name']} removed.")
+            self.refresh()
+
+    def _set_active_rp(self, name):
+        if not self.ctrl or (self.ctrl.cfg.get("rp_active") or "") == name:
+            return
+        self._set_cfg("rp_active", name)
+        self.ctrl.info(f"Resource pack for players: {name or 'none'}.")
+        self._applied_at_start(f"Resource pack set to {name}" if name else "Resource pack turned off")
+        self.refresh()
+
+    def _remove_rp(self, item):
+        try:
+            packs.remove_path(item["path"])
+        except OSError as e:
+            return self.win.toast(f"Could not remove the pack: {e}")
+        if item["active"]:
+            self._set_cfg("rp_active", "")
+        self.ctrl.info(f"Resource pack {item['name']} removed.")
+        self.refresh()
+
+    def _bedrock_op(self, fn, msg):
+        try:
+            fn()
+        except (OSError, packs.PackError) as e:
+            self.win.toast(f"Could not update the world's pack list: {e}")
+        else:
+            self.ctrl.info(msg + ".")
+            self._applied_at_start(msg)
+        self.win.cfg.save()
+        self.refresh()
+
+    def _toggle_bedrock(self, item, on):
+        if self._guard():
+            self._bedrock_op(lambda: self.ctrl.packs.set_bedrock_enabled(item["uuid"], on),
+                             f"{item['name']} turned {'on' if on else 'off'}")
+
+    def _remove_bedrock(self, item):
+        if self._guard():
+            self._bedrock_op(lambda: self.ctrl.packs.remove_bedrock(item["uuid"]), f"{item['name']} removed")
+
+    # ---- adding packs --------------------------------------------------------
+    def _choose(self, folders):
+        dlg = Gtk.FileDialog(title="Add pack folders" if folders else "Add pack files")
+        if not folders:
+            f = Gtk.FileFilter(name="Packs (.zip, .mcpack, .mcaddon)")
+            for ext in ("zip", "mcpack", "mcaddon"):
+                f.add_suffix(ext)
+            store = Gio.ListStore.new(Gtk.FileFilter)
+            store.append(f)
+            dlg.set_filters(store)
+            dlg.set_default_filter(f)
+
+        def done(d, res):
+            try:
+                files = d.select_multiple_folders_finish(res) if folders else d.open_multiple_finish(res)
+            except GLib.Error:
+                return
+            self.import_paths([f.get_path() for f in files if f.get_path()])
+        if folders:
+            dlg.select_multiple_folders(self.win, None, done)
+        else:
+            dlg.open_multiple(self.win, None, done)
+
+    def _on_drop(self, _target, value, _x, _y):
+        self.import_paths([f.get_path() for f in value.get_files() if f.get_path()])
+        return True
+
+    def import_paths(self, paths):
+        c = self.ctrl
+        if not paths or not self._guard():
+            return
+        self._busy = True
+        self._sync_buttons()
+        self.win.toast("Adding packs…")
+
+        def done(res):
+            self._busy = False
+            added, problems, records = res
+            if records:
+                try:
+                    c.packs.commit_bedrock(records)
+                except (OSError, packs.PackError) as e:
+                    problems.append(f"The world's pack list could not be updated: {e}")
+            self.win.cfg.save()
+            for kind, name in added:
+                c.info(f"Added {packs.KIND_LABEL[kind]}: {name}")
+            for p in problems:
+                c.info(f"Pack problem: {p}")
+            counts = {}
+            for kind, _ in added:
+                counts[kind] = counts.get(kind, 0) + 1
+            parts = [f"{n} {packs.KIND_LABEL[k]}{'s' if n > 1 else ''}" for k, n in counts.items()]
+            msg = ("Added " + ", ".join(parts)) if parts else "No packs added"
+            if problems:
+                msg += f" · {len(problems)} problem{'s' if len(problems) > 1 else ''} (see the Console)"
+            if c is self.ctrl:
+                if c.is_java and counts.get(packs.DATAPACK) and c.state == State.RUNNING:
+                    c.send("reload")
+                    msg += " · data packs reloaded"
+                elif records and c.is_active():
+                    msg += " · restart the server to apply"
+                elif counts.get(packs.RESOURCE) and c.is_java:
+                    msg += " · choose which resource pack to send below"
+            self.win.toast(msg)
+            self.load(self.ctrl, force=True)
+
+        def fail(e):
+            self._busy = False
+            self._sync_buttons()
+            c.info(f"Adding packs failed: {e}")
+            self.win.toast(f"Adding packs failed: {e}")
+        core.run_async(lambda: c.packs.import_paths(paths), done, fail)
+
+
+# --------------------------------------------------------------------------
 # Main window
 # --------------------------------------------------------------------------
 
@@ -962,6 +1382,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.stack.add_titled_with_icon(self._build_console(), "console", "Console", "utilities-terminal-symbolic")
         self.stack.add_titled_with_icon(self._build_players(), "players", "Players", "system-users-symbolic")
+        self.packs_view = PacksView(self)
+        self.stack.add_titled_with_icon(self.packs_view, "packs", "Packs", "package-x-generic-symbolic")
         self.settings = SettingsView(self)
         self.stack.add_titled_with_icon(self.settings, "settings", "Settings", "emblem-system-symbolic")
         self.stack.connect("notify::visible-child-name", self._on_tab)
@@ -1099,6 +1521,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.server_dd.set_visible(False)
             self.ctrl = None
             self.settings.load(None)
+            self.packs_view.load(None)
             self.refresh_java_banner()
             return
         self.server_dd.set_visible(True)
@@ -1120,6 +1543,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.console.set_buffer(self.buffers[sid])
         self.cmdbar.set_edition(self.ctrl.cfg["type"])
         self.settings.load(self.ctrl, force=True)
+        self.packs_view.load(self.ctrl, force=True)
         self.refresh_status()
         self.refresh_players()
         self.refresh_java_banner()
@@ -1203,6 +1627,7 @@ class MainWindow(Adw.ApplicationWindow):
         elif what == "info":
             self.refresh_status()
             self.settings.load(ctrl, force=True)
+            self.packs_view.refresh()
             self.refresh_java_banner()
 
     def _scroll_end(self):
@@ -1218,8 +1643,11 @@ class MainWindow(Adw.ApplicationWindow):
         GLib.idle_add(do)
 
     def _on_tab(self, *_):
-        if self.stack.get_visible_child_name() == "settings":
+        name = self.stack.get_visible_child_name()
+        if name == "settings":
             self.settings.maybe_reload()
+        elif name == "packs":
+            self.packs_view.refresh()  # level-name or the folders may have changed
 
     def _tick(self):
         c = self.ctrl

@@ -25,6 +25,8 @@ from datetime import datetime
 
 from gi.repository import GLib
 
+import packs
+
 # --------------------------------------------------------------------------
 # Constants
 # --------------------------------------------------------------------------
@@ -454,6 +456,8 @@ class ServerController:
         self._bedrock_list_names_next = False
         self._crash_times = deque(maxlen=5)
         self._kill_timer = None
+        self._pack_host = None
+        self.packs = packs.PackManager(self)
         self._refresh_max_players()
 
     # ---- basic info ------------------------------------------------------
@@ -551,6 +555,7 @@ class ServerController:
         if self.is_java and not self.props.exists():
             self.info("First start: the server will create server.properties and a new world. "
                       "A 'Failed to load properties' error below is expected this one time.")
+        self._prepare_packs()
         try:
             self.proc = subprocess.Popen(
                 cmd, cwd=d, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -558,6 +563,7 @@ class ServerController:
                 bufsize=1, start_new_session=True, preexec_fn=_child_setup)
         except OSError as e:
             self.proc = None
+            self._stop_pack_host()
             self.info(f"Failed to start: {e}")
             self._set_state(State.STOPPED)
             return False
@@ -625,6 +631,27 @@ class ServerController:
         self._restart_pending = True
         self._set_state(State.RESTARTING)
         self.stop()
+
+    # ---- packs -----------------------------------------------------------
+    def _prepare_packs(self):
+        """Apply pack choices before the server starts (it reads them only at startup)."""
+        try:
+            if not self.is_java:
+                self.packs.sync_bedrock_world()
+                return
+            self._stop_pack_host()
+            changes, self._pack_host = self.packs.prepare_java_rp(lambda m: ui(self.info, m))
+            self._save_cfg()
+            p = self.props
+            if changes and any((p.get(k) or "") != v for k, v in changes.items()):
+                p.save(changes)
+        except (OSError, ValueError, packs.PackError) as e:
+            self.info(f"Packs could not be set up: {e}")
+
+    def _stop_pack_host(self):
+        if self._pack_host:
+            self._pack_host.stop()
+            self._pack_host = None
 
     # ---- process output --------------------------------------------------
     def _reader(self, proc):
@@ -723,6 +750,7 @@ class ServerController:
             self._kill_timer = None
         unexpected = not self._user_stop
         self.proc = None
+        self._stop_pack_host()
         self.started_at = None
         self.last_exit = code
         self.players = []
