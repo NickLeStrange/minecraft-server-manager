@@ -542,9 +542,15 @@ class ServerController:
         d = self.directory
         env = os.environ.copy()
         if self.is_java:
-            exe, _ = self.java()
+            exe, major = self.java()
             cmd = [exe, f"-Xms{int(self.cfg.get('mem_min', 1024))}M",
-                   f"-Xmx{int(self.cfg.get('mem_max', 2048))}M", "-jar", "server.jar", "nogui"]
+                   f"-Xmx{int(self.cfg.get('mem_max', 2048))}M"]
+            if major and major >= 24:
+                # Java 24+ warns at every start that libraries bundled with the server
+                # (JNA, JOML) use native access and sun.misc.Unsafe. Allow both quietly.
+                # Older Java versions don't know these options and would refuse to start.
+                cmd += ["--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow"]
+            cmd += ["-jar", "server.jar", "nogui"]
         else:
             exe = os.path.join(d, "bedrock_server")
             if not os.access(exe, os.X_OK):
