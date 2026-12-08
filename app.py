@@ -1,0 +1,1456 @@
+#!/usr/bin/env python3
+"""Minecraft Server Manager — a GTK4/libadwaita app for running vanilla
+Minecraft Java and Bedrock dedicated servers on Ubuntu."""
+
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+import core  # noqa: E402
+from core import State, ui  # noqa: E402
+
+APP_ID = "io.github.McServerManager"
+APP_NAME = "Minecraft Server Manager"
+
+CSS = """
+.state-pill { border-radius: 999px; padding: 6px 16px; font-weight: 800; }
+.state-stopped { background: alpha(currentColor, 0.12); }
+.state-running { background: rgba(46, 194, 126, 0.22); }
+.state-busy { background: rgba(229, 165, 10, 0.25); }
+.player-count { font-size: 22pt; font-weight: 800; }
+.status-card { padding: 12px 16px; }
+.console-view { padding: 8px; }
+.console-view text { background: transparent; }
+"""
+
+# --------------------------------------------------------------------------
+# Server commands offered in the command picker
+# --------------------------------------------------------------------------
+
+
+class Arg:
+    def __init__(self, name, kind="text", required=True, options=None, width=12):
+        self.name, self.kind, self.required = name, kind, required
+        self.options, self.width = options or [], width
+
+
+class Cmd:
+    def __init__(self, label, base, args=(), desc="", ed="both"):
+        self.label, self.base, self.args, self.desc, self.ed = label, base, list(args), desc, ed
+
+
+GAMEMODES_J = ["survival", "creative", "adventure", "spectator"]
+GAMEMODES_B = ["survival", "creative", "adventure", "spectator"]
+DIFFICULTIES = ["peaceful", "easy", "normal", "hard"]
+
+COMMANDS = [
+    Cmd("Custom command…", None, desc="Type any server command in the box below and press Send."),
+    Cmd("say — broadcast a message", "say", [Arg("message", width=40)],
+        "Sends a message to every player."),
+    Cmd("tell — private message", "tell", [Arg("player", "player"), Arg("message", width=30)],
+        "Sends a private message to one player."),
+    Cmd("list — show online players", "list", desc="Lists online players (also refreshes the player count)."),
+    Cmd("op — make operator", "op", [Arg("player", "player")], "Gives a player operator (admin) rights."),
+    Cmd("deop — remove operator", "deop", [Arg("player", "player")], "Removes operator rights."),
+    Cmd("kick — kick a player", "kick", [Arg("player", "player"), Arg("reason", required=False, width=24)],
+        "Disconnects a player from the server."),
+    Cmd("ban — ban a player", "ban", [Arg("player", "player"), Arg("reason", required=False, width=24)],
+        "Bans a player.", ed="java"),
+    Cmd("pardon — unban a player", "pardon", [Arg("player", "player")], "Removes a player's ban.", ed="java"),
+    Cmd("ban-ip — ban an IP address", "ban-ip", [Arg("ip or player", "player")], "Bans an IP address.", ed="java"),
+    Cmd("pardon-ip — unban an IP", "pardon-ip", [Arg("ip")], "Removes an IP ban.", ed="java"),
+    Cmd("whitelist add", "whitelist add", [Arg("player", "player")], "Adds a player to the whitelist.", ed="java"),
+    Cmd("whitelist remove", "whitelist remove", [Arg("player", "player")],
+        "Removes a player from the whitelist.", ed="java"),
+    Cmd("whitelist on/off/list", "whitelist", [Arg("action", "choice", options=["on", "off", "list", "reload"])],
+        "Turns the whitelist on/off or lists it.", ed="java"),
+    Cmd("allowlist add", "allowlist add", [Arg("player", "player")], "Adds a player to the allowlist.",
+        ed="bedrock"),
+    Cmd("allowlist remove", "allowlist remove", [Arg("player", "player")],
+        "Removes a player from the allowlist.", ed="bedrock"),
+    Cmd("allowlist on/off/list", "allowlist", [Arg("action", "choice", options=["on", "off", "list", "reload"])],
+        "Turns the allowlist on/off or lists it.", ed="bedrock"),
+    Cmd("gamemode — change a player's mode", "gamemode",
+        [Arg("mode", "choice", options=GAMEMODES_J), Arg("player", "player")],
+        "Changes the game mode of a player."),
+    Cmd("defaultgamemode", "defaultgamemode", [Arg("mode", "choice", options=GAMEMODES_J)],
+        "Sets the game mode for new players."),
+    Cmd("difficulty", "difficulty", [Arg("level", "choice", options=DIFFICULTIES)], "Sets the world difficulty."),
+    Cmd("time set", "time set", [Arg("time", "choice", options=["day", "noon", "night", "midnight", "sunrise", "sunset"])],
+        "Sets the time of day."),
+    Cmd("weather", "weather", [Arg("type", "choice", options=["clear", "rain", "thunder"])], "Changes the weather."),
+    Cmd("tp — teleport to player", "tp", [Arg("player", "player"), Arg("destination player", "player")],
+        "Teleports a player to another player."),
+    Cmd("tp — teleport to coordinates", "tp", [Arg("player", "player"), Arg("x y z", width=16)],
+        "Teleports a player to coordinates, e.g. 100 64 -200."),
+    Cmd("give — give an item", "give",
+        [Arg("player", "player"), Arg("item", width=20), Arg("amount", "int", required=False, width=5)],
+        "Gives an item, e.g. diamond or minecraft:oak_log."),
+    Cmd("clear — clear inventory", "clear", [Arg("player", "player"), Arg("item", required=False)],
+        "Clears items from a player's inventory."),
+    Cmd("kill", "kill", [Arg("target", "player")], "Kills a player or entities (e.g. @e[type=zombie])."),
+    Cmd("effect give", "effect give",
+        [Arg("player", "player"), Arg("effect", width=16), Arg("seconds", "int", required=False, width=5)],
+        "Gives a status effect, e.g. speed or night_vision.", ed="java"),
+    Cmd("effect", "effect",
+        [Arg("player", "player"), Arg("effect", width=16), Arg("seconds", "int", required=False, width=5)],
+        "Gives a status effect, e.g. speed or night_vision.", ed="bedrock"),
+    Cmd("gamerule", "gamerule", [Arg("rule", width=22), Arg("value", required=False, width=10)],
+        "Shows or changes a game rule. Leave value empty to see the current value."),
+    Cmd("setworldspawn", "setworldspawn", [Arg("x y z", required=False, width=16)], "Sets the world spawn point."),
+    Cmd("spawnpoint", "spawnpoint", [Arg("player", "player"), Arg("x y z", required=False, width=16)],
+        "Sets a player's spawn point."),
+    Cmd("summon", "summon", [Arg("entity", width=18), Arg("x y z", required=False, width=16)],
+        "Summons an entity, e.g. lightning_bolt."),
+    Cmd("save-all — save the world now", "save-all", desc="Saves the world to disk.", ed="java"),
+    Cmd("save-off / save-on", "", [Arg("command", "choice", options=["save-off", "save-on"])],
+        "Disables/enables automatic saving.", ed="java"),
+    Cmd("seed — show world seed", "seed", desc="Shows the world seed.", ed="java"),
+    Cmd("reload", "reload", desc="Reloads data packs (Java) or functions/scripts (Bedrock)."),
+    Cmd("help", "help", desc="Lists all server commands."),
+]
+
+# --------------------------------------------------------------------------
+# server.properties presentation hints
+# --------------------------------------------------------------------------
+
+GENERAL_KEYS = {
+    "java": ["motd", "gamemode", "difficulty", "max-players", "hardcore", "pvp", "online-mode",
+             "white-list", "enforce-whitelist", "level-name", "level-seed", "level-type",
+             "view-distance", "simulation-distance", "spawn-protection", "server-port"],
+    "bedrock": ["server-name", "gamemode", "force-gamemode", "difficulty", "allow-cheats",
+                "max-players", "online-mode", "allow-list", "level-name", "level-seed",
+                "view-distance", "tick-distance", "default-player-permission-level",
+                "server-port", "server-portv6"],
+}
+
+LABELS = {
+    "motd": "Message of the day", "pvp": "PvP (players can hurt each other)",
+    "online-mode": "Online mode", "white-list": "Whitelist", "allow-list": "Allowlist",
+    "enforce-whitelist": "Enforce whitelist", "level-name": "World name", "level-seed": "World seed",
+    "level-type": "World type", "server-portv6": "Server port (IPv6)", "server-name": "Server name",
+    "allow-cheats": "Allow cheats", "max-players": "Max players", "view-distance": "View distance",
+    "simulation-distance": "Simulation distance", "tick-distance": "Tick distance",
+    "spawn-protection": "Spawn protection radius", "op-permission-level": "Operator permission level",
+    "server-ip": "Server IP (bind address)", "enable-rcon": "Enable RCON",
+    "enable-query": "Enable query", "player-idle-timeout": "Idle kick timeout (minutes)",
+}
+
+DESCS = {
+    "motd": "Shown under the server name in the multiplayer list.",
+    "gamemode": "Game mode for new players.",
+    "difficulty": "World difficulty.",
+    "max-players": "Maximum number of players online at once.",
+    "hardcore": "Players are set to spectator mode when they die.",
+    "pvp": "Allow players to damage each other.",
+    "online-mode": "Check players against Microsoft accounts. Keep on unless you know why.",
+    "white-list": "Only players on the whitelist can join.",
+    "enforce-whitelist": "Kick players not on the whitelist when it is reloaded.",
+    "level-name": "Folder name of the world. A new name creates a new world.",
+    "level-seed": "Seed for generating a new world. Empty = random.",
+    "level-type": "Generator used when creating a new world.",
+    "view-distance": "How many chunks are sent to players (3–32).",
+    "simulation-distance": "How many chunks around players are actively updated.",
+    "spawn-protection": "Radius around spawn where only operators can build (0 to disable).",
+    "server-port": "Network port the server listens on.",
+    "allow-flight": "Allow flying in survival (otherwise players may be kicked for flying).",
+    "allow-nether": "Allow players to travel to the Nether.",
+    "spawn-monsters": "Whether hostile mobs spawn.",
+    "force-gamemode": "Force players into the default game mode when they join.",
+    "op-permission-level": "Default permission level for operators (1–4).",
+    "player-idle-timeout": "Kick players idle for this many minutes (0 = never).",
+    "enable-command-block": "Allow command blocks to run.",
+    "max-world-size": "Maximum world border radius in blocks.",
+}
+
+ENUMS = {
+    "gamemode": {"java": GAMEMODES_J, "bedrock": ["survival", "creative", "adventure"]},
+    "difficulty": {"java": DIFFICULTIES, "bedrock": DIFFICULTIES},
+    "level-type": {"java": ["minecraft:normal", "minecraft:flat", "minecraft:large_biomes",
+                            "minecraft:amplified", "minecraft:single_biome_surface"]},
+    "default-player-permission-level": {"bedrock": ["visitor", "member", "operator"]},
+    "region-file-compression": {"java": ["deflate", "lz4", "none"]},
+    "chat-restriction": {"bedrock": ["None", "Dropped", "Disabled"]},
+    "server-authoritative-movement": {"bedrock": ["client-auth", "server-auth", "server-auth-with-rewind"]},
+    "compression-algorithm": {"bedrock": ["zlib", "snappy"]},
+}
+
+RANGES = {
+    "server-port": (1, 65535), "server-portv6": (1, 65535), "query.port": (1, 65535),
+    "rcon.port": (1, 65535), "op-permission-level": (0, 4), "function-permission-level": (1, 4),
+    "max-players": (1, 100000), "view-distance": (2, 96), "simulation-distance": (2, 32),
+    "tick-distance": (4, 12), "spawn-protection": (0, 1000000), "player-idle-timeout": (0, 100000),
+}
+
+TEXT_KEYS = {"level-seed", "motd", "server-name", "level-name", "server-ip", "resource-pack",
+             "resource-pack-sha1", "rcon.password", "resource-pack-id", "resource-pack-prompt"}
+
+
+def humanize(key):
+    if key in LABELS:
+        return LABELS[key]
+    s = key.replace("-", " ").replace(".", " ").replace("_", " ")
+    return s[:1].upper() + s[1:]
+
+
+def fmt_duration(sec):
+    sec = int(sec)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}"
+
+
+def lan_ip():
+    """This computer's address on the local network (no traffic is sent)."""
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+    except OSError:
+        return "this computer's IP address"
+
+
+def open_path(path):
+    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+
+
+def confirm(parent, heading, body, ok_label, on_ok, destructive=False):
+    d = Adw.AlertDialog.new(heading, body)
+    d.add_response("cancel", "Cancel")
+    d.add_response("ok", ok_label)
+    d.set_response_appearance(
+        "ok", Adw.ResponseAppearance.DESTRUCTIVE if destructive else Adw.ResponseAppearance.SUGGESTED)
+    d.set_default_response("cancel" if destructive else "ok")
+    d.set_close_response("cancel")
+    d.connect("response", lambda _d, r: on_ok() if r == "ok" else None)
+    d.present(parent)
+
+
+# --------------------------------------------------------------------------
+# New server dialog
+# --------------------------------------------------------------------------
+
+
+class NewServerDialog(Adw.Dialog):
+    def __init__(self, win):
+        super().__init__(title="Set up a new server", content_width=580, content_height=700)
+        self.win = win
+        self._java = None        # (latest, [(id, url)])
+        self._bedrock = None     # {'release': url, 'preview': url}
+        self._custom_dir = None
+        self._busy = False
+
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar(show_start_title_buttons=False, show_end_title_buttons=False)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: self.close())
+        self.create_btn = Gtk.Button(label="Download & Create")
+        self.create_btn.add_css_class("suggested-action")
+        self.create_btn.connect("clicked", self._on_create)
+        hb.pack_start(cancel)
+        hb.pack_end(self.create_btn)
+        tv.add_top_bar(hb)
+
+        page = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(title="Server")
+        self.name_row = Adw.EntryRow(title="Name")
+        self.name_row.set_text(self._unique_name("My Minecraft Server"))
+        self.name_row.connect("changed", lambda *_: self._update_dir())
+        g.add(self.name_row)
+
+        self.ed_row = Adw.ComboRow(title="Edition", model=Gtk.StringList.new(["Java Edition", "Bedrock Edition"]))
+        self.ed_row.set_subtitle("Java: PC/Mac/Linux players. Bedrock: consoles, phones, Windows.")
+        self.ed_row.connect("notify::selected", lambda *_: self._on_edition())
+        g.add(self.ed_row)
+
+        self.ver_model = Gtk.StringList.new(["Loading…"])
+        self.ver_row = Adw.ComboRow(title="Version", model=self.ver_model)
+        g.add(self.ver_row)
+
+        self.dir_row = Adw.ActionRow(title="Install folder")
+        self.dir_row.set_subtitle_selectable(True)
+        btn = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        btn.connect("clicked", self._choose_dir)
+        self.dir_row.add_suffix(btn)
+        g.add(self.dir_row)
+
+        self.existing_row = Adw.SwitchRow(
+            title="Use existing server files",
+            subtitle="Add a server already in this folder instead of downloading one")
+        self.existing_row.connect("notify::active", lambda *_: self._sync_sensitivity())
+        g.add(self.existing_row)
+        page.add(g)
+
+        self.java_group = Adw.PreferencesGroup(title="Java options")
+        self.mem_row = Adw.SpinRow.new_with_range(512, 65536, 256)
+        self.mem_row.set_title("Maximum memory (MB)")
+        self.mem_row.set_subtitle("RAM the server may use. 2048–4096 MB suits most small servers.")
+        self.mem_row.set_value(2048)
+        self.java_group.add(self.mem_row)
+        page.add(self.java_group)
+
+        lg = Adw.PreferencesGroup(title="License")
+        self.eula_row = Adw.SwitchRow(title="I agree to the Minecraft EULA",
+                                      subtitle="Required by Mojang to run a Minecraft server.")
+        lg.add(self.eula_row)
+        link_row = Adw.ActionRow(title="Minecraft End User License Agreement")
+        link_row.add_suffix(Gtk.LinkButton.new_with_label(core.EULA_URL, "Read it"))
+        lg.add(link_row)
+        page.add(lg)
+
+        tv.set_content(page)
+
+        bottom = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                         margin_start=12, margin_end=12, margin_top=6, margin_bottom=12)
+        self.status = Gtk.Label(xalign=0, wrap=True)
+        self.status.add_css_class("dim-label")
+        self.progress = Gtk.ProgressBar(visible=False)
+        bottom.append(self.progress)
+        bottom.append(self.status)
+        tv.add_bottom_bar(bottom)
+
+        self.set_child(tv)
+        self.connect("close-attempt", self._on_close_attempt)
+        self._update_dir()
+        self._on_edition()
+
+    def _unique_name(self, base):
+        names = {s["name"] for s in self.win.cfg.servers}
+        name, i = base, 2
+        while name in names:
+            name, i = f"{base} {i}", i + 1
+        return name
+
+    @property
+    def edition(self):
+        return "java" if self.ed_row.get_selected() == 0 else "bedrock"
+
+    def _slug(self):
+        s = re.sub(r"[^A-Za-z0-9_-]+", "-", self.name_row.get_text().strip()).strip("-")
+        return s or "server"
+
+    def _target_dir(self):
+        return self._custom_dir or os.path.join(core.DEFAULT_SERVERS_DIR, self._slug())
+
+    def _update_dir(self):
+        self.dir_row.set_subtitle(self._target_dir())
+
+    def _choose_dir(self, *_):
+        dlg = Gtk.FileDialog(title="Choose server folder")
+
+        def done(d, res):
+            try:
+                f = d.select_folder_finish(res)
+            except GLib.Error:
+                return
+            self._custom_dir = f.get_path()
+            self._update_dir()
+        dlg.select_folder(self.win, None, done)
+
+    def _sync_sensitivity(self):
+        existing = self.existing_row.get_active()
+        self.ver_row.set_sensitive(not existing and not self._busy)
+        self.java_group.set_visible(self.edition == "java")
+        self.create_btn.set_label("Add Server" if existing else "Download & Create")
+
+    def _set_versions(self, items):
+        self.ver_model.splice(0, self.ver_model.get_n_items(), items)
+        self.ver_row.set_selected(0)
+
+    def _on_edition(self):
+        self._sync_sensitivity()
+        self.status.set_text("")
+        if self.edition == "java":
+            if self._java:
+                return self._fill_java()
+            self._set_versions(["Loading versions…"])
+            core.run_async(core.java_releases, self._got_java, self._version_error)
+        else:
+            if self._bedrock:
+                return self._fill_bedrock()
+            self._set_versions(["Loading versions…"])
+            core.run_async(core.bedrock_links, self._got_bedrock, self._version_error)
+
+    def _got_java(self, res):
+        self._java = res
+        if self.edition == "java":
+            self._fill_java()
+
+    def _got_bedrock(self, res):
+        self._bedrock = res
+        if self.edition == "bedrock":
+            self._fill_bedrock()
+
+    def _fill_java(self):
+        latest, rel = self._java
+        self._set_versions([f"{v} (latest)" if v == latest else v for v, _ in rel])
+
+    def _fill_bedrock(self):
+        items = []
+        for ch in ("release", "preview"):
+            if ch in self._bedrock:
+                v = core.bedrock_version_from_url(self._bedrock[ch])
+                items.append(f"Latest release — {v}" if ch == "release" else f"Preview — {v}")
+        self._set_versions(items)
+
+    def _version_error(self, e):
+        self._set_versions(["(could not load versions)"])
+        self.status.set_text(f"Could not reach the Minecraft download servers: {e}")
+
+    def _on_close_attempt(self, *_):
+        if self._busy:
+            self.win.toast("Please wait for the download to finish.")
+
+    def _on_create(self, *_):
+        name = self.name_row.get_text().strip()
+        kind = self.edition
+        d = os.path.expanduser(self._target_dir())
+        existing = self.existing_row.get_active()
+        if not name:
+            return self.status.set_text("Please enter a name.")
+        if any(s["name"] == name for s in self.win.cfg.servers):
+            return self.status.set_text("A server with that name already exists.")
+        if any(os.path.realpath(s["dir"]) == os.path.realpath(d) for s in self.win.cfg.servers):
+            return self.status.set_text("Another server already uses that folder.")
+        if not self.eula_row.get_active():
+            return self.status.set_text("You need to agree to the Minecraft EULA to run a server.")
+        marker = "server.jar" if kind == "java" else "bedrock_server"
+        if existing:
+            if not os.path.isfile(os.path.join(d, marker)):
+                return self.status.set_text(f"No {marker} found in {d}.")
+        elif os.path.isdir(d) and os.listdir(d):
+            return self.status.set_text(
+                "That folder is not empty. Choose another folder or turn on “Use existing server files”.")
+
+        cfg = core.new_server_cfg(uuid.uuid4().hex, name, kind, d, int(self.mem_row.get_value()))
+        if existing:
+            if kind == "java":
+                core.write_eula(d)
+                cfg["version"] = "existing"
+            else:
+                cfg["version"] = "existing"
+            self.win.add_server(cfg)
+            self.force_close()
+            return
+
+        idx = self.ver_row.get_selected()
+        if kind == "java":
+            if not self._java:
+                return self.status.set_text("Version list not loaded yet.")
+            vid, url = self._java[1][idx]
+            job = lambda: core.install_java(cfg, vid, url, self._progress, eula=True)  # noqa: E731
+        else:
+            if not self._bedrock:
+                return self.status.set_text("Version list not loaded yet.")
+            chans = [c for c in ("release", "preview") if c in self._bedrock]
+            url = self._bedrock[chans[idx]]
+            job = lambda: core.install_bedrock(cfg, url, self._progress)  # noqa: E731
+
+        self._busy = True
+        self.set_can_close(False)
+        self.create_btn.set_sensitive(False)
+        self.progress.set_visible(True)
+        self.status.set_text("Downloading…")
+        self._sync_sensitivity()
+
+        def ok(_):
+            self._busy = False
+            self.set_can_close(True)
+            self.win.add_server(cfg)
+            self.force_close()
+
+        def fail(e):
+            self._busy = False
+            self.set_can_close(True)
+            self.create_btn.set_sensitive(True)
+            self.progress.set_visible(False)
+            self._sync_sensitivity()
+            self.status.set_text(f"Setup failed: {e}")
+
+        core.run_async(job, ok, fail)
+
+    def _progress(self, done, total):
+        def upd():
+            if total:
+                self.progress.set_fraction(done / total)
+                self.status.set_text(f"Downloading… {done // 1048576} of {total // 1048576} MB")
+            else:
+                self.progress.pulse()
+                self.status.set_text(f"Downloading… {done // 1048576} MB")
+        ui(upd)
+
+
+# --------------------------------------------------------------------------
+# Command picker
+# --------------------------------------------------------------------------
+
+
+class CommandBar(Gtk.Box):
+    """Pick a command from a list, fill in its arguments, and send it."""
+
+    def __init__(self, win):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                         margin_start=12, margin_end=12, margin_top=6, margin_bottom=12)
+        self.win = win
+        self.cmds = []
+        self.arg_widgets = []
+        self.history = []
+        self.hist_pos = None
+
+        row1 = Gtk.Box(spacing=6)
+        row1.append(Gtk.Label(label="Command:"))
+        self.model = Gtk.StringList()
+        self.dd = Gtk.DropDown(model=self.model)
+        self.dd.set_enable_search(True)
+        self.dd.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+        self.dd.connect("notify::selected", lambda *_: self._on_pick())
+        row1.append(self.dd)
+        self.args_box = Gtk.Box(spacing=6)
+        row1.append(self.args_box)
+        self.append(row1)
+
+        self.desc = Gtk.Label(xalign=0, wrap=True)
+        self.desc.add_css_class("dim-label")
+        self.desc.add_css_class("caption")
+        self.append(self.desc)
+
+        row2 = Gtk.Box(spacing=6)
+        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Type a command, or pick one above…")
+        self.entry.add_css_class("monospace")
+        self.entry.connect("activate", lambda *_: self.send())
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key)
+        self.entry.add_controller(keys)
+        row2.append(self.entry)
+        self.send_btn = Gtk.Button(label="Send")
+        self.send_btn.add_css_class("suggested-action")
+        self.send_btn.connect("clicked", lambda *_: self.send())
+        row2.append(self.send_btn)
+        self.append(row2)
+
+    def set_edition(self, ed):
+        self.cmds = [c for c in COMMANDS if c.ed in ("both", ed)]
+        self.model.splice(0, self.model.get_n_items(), [c.label for c in self.cmds])
+        self.dd.set_selected(0)
+        self._on_pick()
+
+    def _on_pick(self):
+        idx = self.dd.get_selected()
+        if idx >= len(self.cmds):
+            return
+        cmd = self.cmds[idx]
+        self.desc.set_text(cmd.desc)
+        child = self.args_box.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.args_box.remove(child)
+            child = nxt
+        self.arg_widgets = []
+        for a in cmd.args:
+            w = self._make_arg(a)
+            self.args_box.append(w[0])
+            self.arg_widgets.append((a, w[1]))
+        if cmd.base is None:
+            self.entry.set_text("")
+            self.entry.grab_focus()
+        else:
+            self._rebuild()
+
+    def _make_arg(self, a):
+        if a.kind == "choice":
+            dd = Gtk.DropDown.new_from_strings(a.options)
+            dd.set_tooltip_text(a.name)
+            dd.connect("notify::selected", lambda *_: self._rebuild())
+            return dd, lambda: a.options[dd.get_selected()]
+        e = Gtk.Entry(placeholder_text=a.name + ("" if a.required else " (optional)"),
+                      width_chars=a.width)
+        if a.kind == "int":
+            e.set_input_purpose(Gtk.InputPurpose.DIGITS)
+        e.connect("changed", lambda *_: self._rebuild())
+        e.connect("activate", lambda *_: self.send())
+        if a.kind != "player":
+            return e, lambda: e.get_text().strip()
+        box = Gtk.Box()
+        box.add_css_class("linked")
+        box.append(e)
+        mb = Gtk.MenuButton(icon_name="avatar-default-symbolic", tooltip_text="Pick an online player")
+
+        def build_popover(button):
+            pop = Gtk.Popover()
+            lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            lb.add_css_class("boxed-list")
+            ctrl = self.win.ctrl
+            names = list(ctrl.players) if ctrl else []
+            items = [(n, n) for n in names] + [
+                ("@a  (all players)", "@a"), ("@p  (nearest player)", "@p"),
+                ("@r  (random player)", "@r"), ("@e  (all entities)", "@e")]
+            if not names:
+                lbl = Gtk.Label(label="No players online", margin_top=6, margin_bottom=6)
+                lbl.add_css_class("dim-label")
+                lb.append(lbl)
+            for title, val in items:
+                b = Gtk.Button(label=title)
+                b.add_css_class("flat")
+                b.connect("clicked", lambda _b, v=val: (e.set_text(v), pop.popdown()))
+                lb.append(b)
+            pop.set_child(lb)
+            button.set_popover(pop)
+        mb.set_create_popup_func(build_popover)
+        box.append(mb)
+        return box, lambda: e.get_text().strip()
+
+    def _rebuild(self):
+        cmd = self.cmds[self.dd.get_selected()]
+        if cmd.base is None:
+            return
+        parts = [cmd.base] if cmd.base else []
+        for a, getter in self.arg_widgets:
+            v = getter()
+            if v:
+                parts.append(v)
+            elif a.required:
+                parts.append(f"<{a.name}>")
+        self.entry.set_text(" ".join(parts))
+
+    def send(self):
+        text = self.entry.get_text().strip()
+        ctrl = self.win.ctrl
+        if not text or not ctrl:
+            return
+        if re.search(r"<[a-z][a-z ]*>", text):
+            self.win.toast("Fill in the highlighted <fields> first.")
+            return
+        if text.lstrip("/").split()[0] == "stop":
+            ctrl.stop()
+        elif not ctrl.send(text):
+            return
+        if not self.history or self.history[-1] != text:
+            self.history.append(text)
+        self.hist_pos = None
+        cmd = self.cmds[self.dd.get_selected()]
+        if cmd.base is None:
+            self.entry.set_text("")
+
+    def _on_key(self, _ctl, keyval, _code, _state):
+        if not self.history or keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
+            return False
+        if self.hist_pos is None:
+            self.hist_pos = len(self.history)
+        self.hist_pos += -1 if keyval == Gdk.KEY_Up else 1
+        self.hist_pos = max(0, min(self.hist_pos, len(self.history)))
+        text = self.history[self.hist_pos] if self.hist_pos < len(self.history) else ""
+        self.entry.set_text(text)
+        self.entry.set_position(-1)
+        return True
+
+
+# --------------------------------------------------------------------------
+# Settings page
+# --------------------------------------------------------------------------
+
+
+class SettingsView(Gtk.Box):
+    def __init__(self, win):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        self.win = win
+        self.ctrl = None
+        self.props = None
+        self.orig = {}
+        self.changes = {}
+        self.rows = []      # (key, row, group)
+
+        bar = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
+        self.search = Gtk.SearchEntry(placeholder_text="Find a setting…", hexpand=True)
+        self.search.connect("search-changed", lambda *_: self._filter())
+        bar.append(self.search)
+        self.revert_btn = Gtk.Button(label="Revert")
+        self.revert_btn.connect("clicked", lambda *_: self.load(self.ctrl, force=True))
+        self.save_btn = Gtk.Button(label="Save")
+        self.save_btn.add_css_class("suggested-action")
+        self.save_btn.connect("clicked", lambda *_: self.save(False))
+        self.save_restart_btn = Gtk.Button(label="Save & Restart")
+        self.save_restart_btn.connect("clicked", lambda *_: self.save(True))
+        for b in (self.revert_btn, self.save_restart_btn, self.save_btn):
+            bar.append(b)
+        self.append(bar)
+        self.append(Gtk.Separator())
+        self.page = None
+
+    def has_changes(self):
+        return bool(self.changes)
+
+    def maybe_reload(self):
+        if self.ctrl and not self.changes:
+            p = self.ctrl.props
+            if self.props is None or p.mtime != self.props.mtime:
+                self.load(self.ctrl, force=True)
+
+    def load(self, ctrl, force=False):
+        if ctrl is self.ctrl and not force:
+            return
+        self.ctrl = ctrl
+        self.changes = {}
+        self.rows = []
+        if self.page:
+            self.remove(self.page)
+        self.page = Adw.PreferencesPage(vexpand=True)
+        self.append(self.page)
+        if ctrl is None:
+            self._update_buttons()
+            return
+        self.props = ctrl.props
+        self.orig = dict(self.props.values)
+        self._build_manager_group()
+
+        if not self.props.exists():
+            g = Adw.PreferencesGroup(title="Server properties")
+            r = Adw.ActionRow(title="server.properties has not been created yet",
+                              subtitle="Start the server once and it will generate its settings file. "
+                                       "The settings will then appear here.")
+            r.set_use_markup(False)
+            g.add(r)
+            self.page.add(g)
+        else:
+            ed = ctrl.cfg["type"]
+            general = [k for k in GENERAL_KEYS[ed] if k in self.props.values]
+            rest = [k for k in self.props.order if k not in general]
+            for title, keys in (("General", general), ("Advanced", rest)):
+                if not keys:
+                    continue
+                g = Adw.PreferencesGroup(
+                    title=title,
+                    description=("Saved to server.properties. Most changes apply after a restart."
+                                 if title == "General" else None))
+                for k in keys:
+                    row = self._make_row(k, self.props.values[k], ed)
+                    g.add(row)
+                    self.rows.append((k, row, g))
+                self.page.add(g)
+        self._filter()
+        self._update_buttons()
+
+    # -- manager-only options (stored in the app config) --
+    def _build_manager_group(self):
+        ctrl = self.ctrl
+        cfg = ctrl.cfg
+        g = Adw.PreferencesGroup(title="Manager options",
+                                 description="Applied immediately. Not part of server.properties.")
+        info = Adw.ActionRow(title=f"{'Java' if ctrl.is_java else 'Bedrock'} Edition {cfg.get('version') or ''}",
+                             subtitle=ctrl.directory)
+        info.set_use_markup(False)
+        info.set_subtitle_selectable(True)
+        ob = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Open folder")
+        ob.add_css_class("flat")
+        ob.connect("clicked", lambda *_: open_path(ctrl.directory))
+        info.add_suffix(ob)
+        g.add(info)
+
+        ar = Adw.SwitchRow(title="Restart automatically after a crash",
+                           active=cfg.get("auto_restart", True))
+        ar.connect("notify::active", lambda r, *_: self._set_cfg("auto_restart", r.get_active()))
+        g.add(ar)
+
+        if ctrl.is_java:
+            mx = Adw.SpinRow.new_with_range(512, 131072, 256)
+            mx.set_title("Maximum memory (MB)")
+            mx.set_value(cfg.get("mem_max", 2048))
+            mx.connect("notify::value", lambda r, *_: self._set_cfg("mem_max", int(r.get_value())))
+            g.add(mx)
+            mn = Adw.SpinRow.new_with_range(256, 131072, 256)
+            mn.set_title("Starting memory (MB)")
+            mn.set_value(cfg.get("mem_min", 1024))
+            mn.connect("notify::value", lambda r, *_: self._set_cfg("mem_min", int(r.get_value())))
+            g.add(mn)
+            jp = Adw.EntryRow(title="Java executable (empty = detect automatically)")
+            jp.set_text(cfg.get("java_path", ""))
+            jp.set_show_apply_button(True)
+
+            def apply_java(r):
+                self._set_cfg("java_path", r.get_text().strip())
+                self.win.refresh_java_banner()
+            jp.connect("apply", apply_java)
+            g.add(jp)
+
+        up = Adw.ActionRow(title="Update server software",
+                           subtitle="Download the newest official release. Back up your world first.")
+        ub = Gtk.Button(label="Update…", valign=Gtk.Align.CENTER)
+        ub.connect("clicked", lambda *_: self.win.update_server())
+        up.add_suffix(ub)
+        g.add(up)
+
+        bk = Adw.ActionRow(title="Back up world",
+                           subtitle="Saves a .tar.gz copy of the world into the backups folder.")
+        bb = Gtk.Button(label="Back Up", valign=Gtk.Align.CENTER)
+        bb.connect("clicked", lambda *_: self.win.backup_world())
+        bk.add_suffix(bb)
+        g.add(bk)
+        self.page.add(g)
+
+    def _set_cfg(self, key, val):
+        if self.ctrl:
+            self.ctrl.cfg[key] = val
+            self.win.cfg.save()
+
+    # -- property rows --
+    def _make_row(self, key, val, ed):
+        title = humanize(key)
+        desc = DESCS.get(key) if ed == "java" else " ".join(self.props.desc.get(key, [])) or DESCS.get(key)
+        sub = f"{key}" + (f" — {desc}" if desc else "")
+        low = val.strip().lower()
+        options = ENUMS.get(key, {}).get(ed)
+
+        if low in ("true", "false") and key not in TEXT_KEYS:
+            row = Adw.SwitchRow(title=title, subtitle=sub, active=(low == "true"))
+            row.connect("notify::active", lambda r, *_: self._changed(key, "true" if r.get_active() else "false"))
+        elif options:
+            opts = list(options)
+            if val not in opts:
+                opts.insert(0, val)
+            row = Adw.ComboRow(title=title, subtitle=sub, model=Gtk.StringList.new(opts))
+            row.set_selected(opts.index(val))
+            row.connect("notify::selected", lambda r, *_: self._changed(key, opts[r.get_selected()]))
+        elif re.fullmatch(r"-?\d{1,9}", val.strip()) and key not in TEXT_KEYS:
+            lo, hi = RANGES.get(key, (-1, 2147483647))
+            row = Adw.SpinRow.new_with_range(min(lo, int(val)), max(hi, int(val)), 1)
+            row.set_title(title)
+            row.set_subtitle(sub)
+            row.set_value(int(val))
+            row.connect("notify::value", lambda r, *_: self._changed(key, str(int(r.get_value()))))
+        else:
+            row = Adw.EntryRow(title=f"{title}   ({key})")
+            row.set_text(val)
+            if desc:
+                row.set_tooltip_text(desc)
+            row.connect("changed", lambda r: self._changed(key, r.get_text()))
+        row.set_use_markup(False)
+        if isinstance(row, Adw.ActionRow):
+            row.set_subtitle_lines(2)
+            row.set_tooltip_text(sub)
+        return row
+
+    def _changed(self, key, val):
+        if self.orig.get(key) == val:
+            self.changes.pop(key, None)
+        else:
+            self.changes[key] = val
+        self._update_buttons()
+
+    def _update_buttons(self):
+        dirty = bool(self.changes)
+        has_file = bool(self.ctrl and self.props and self.props.exists())
+        self.save_btn.set_sensitive(dirty and has_file)
+        self.revert_btn.set_sensitive(dirty)
+        running = bool(self.ctrl and self.ctrl.is_active())
+        self.save_restart_btn.set_visible(running)
+        self.save_restart_btn.set_sensitive(dirty and has_file)
+        self.win.set_settings_dirty(dirty)
+
+    def _filter(self):
+        q = self.search.get_text().strip().lower()
+        groups = {}
+        for k, row, g in self.rows:
+            vis = not q or q in k.lower() or q in humanize(k).lower()
+            row.set_visible(vis)
+            groups[g] = groups.get(g, False) or vis
+        for g, vis in groups.items():
+            g.set_visible(vis)
+
+    def save(self, restart):
+        if not self.changes or not self.ctrl:
+            return
+        if self.props.changed_on_disk():
+            # The server (Java rewrites the file on start) changed it; merge.
+            self.props.load()
+        n = len(self.changes)
+        try:
+            self.props.save(self.changes)
+        except OSError as e:
+            self.win.toast(f"Could not save: {e}")
+            return
+        self.ctrl._refresh_max_players()
+        self.ctrl.info(f"Saved {n} setting(s) to server.properties: " + ", ".join(self.changes))
+        self.load(self.ctrl, force=True)
+        self.win.refresh_status()
+        if restart:
+            self.ctrl.restart()
+            self.win.toast("Settings saved. Restarting server…")
+        elif self.ctrl.is_active():
+            self.win.toast("Settings saved. Restart the server to apply them.")
+        else:
+            self.win.toast("Settings saved.")
+
+
+# --------------------------------------------------------------------------
+# Main window
+# --------------------------------------------------------------------------
+
+
+class MainWindow(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title=APP_NAME, default_width=1150, default_height=780)
+        self.cfg = core.AppConfig()
+        self.ctrls = {}       # id -> ServerController
+        self.buffers = {}     # id -> Gtk.TextBuffer
+        self.ctrl = None
+        self._scroll_pending = False
+        self._quitting = False
+        self._settings_dirty = False
+
+        self.toasts = Adw.ToastOverlay()
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar()
+
+        self.server_model = Gtk.StringList()
+        self.server_dd = Gtk.DropDown(model=self.server_model, tooltip_text="Select server")
+        self.server_dd.connect("notify::selected", lambda *_: self._on_select())
+        hb.pack_start(self.server_dd)
+        add = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Set up a new server")
+        add.connect("clicked", lambda *_: NewServerDialog(self).present(self))
+        hb.pack_start(add)
+
+        menu = Gio.Menu()
+        menu.append("Open Server Folder", "win.open-folder")
+        menu.append("Remove Server from List…", "win.remove-server")
+        menu.append("Force Kill Server", "win.kill-server")
+        menu.append("About", "win.about")
+        hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
+        for name, cb in (("open-folder", lambda *_: self.ctrl and open_path(self.ctrl.directory)),
+                         ("remove-server", lambda *_: self.remove_server()),
+                         ("kill-server", lambda *_: self.kill_server()),
+                         ("about", lambda *_: self.about())):
+            a = Gio.SimpleAction.new(name, None)
+            a.connect("activate", cb)
+            self.add_action(a)
+
+        self.stack = Adw.ViewStack()
+        hb.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        tv.add_top_bar(hb)
+
+        # Java-missing banner
+        self.banner = Adw.Banner(button_label="Install Java…")
+        self.banner.connect("button-clicked", lambda *_: self.install_java())
+        tv.add_top_bar(self.banner)
+
+        # Outer stack: empty state vs. server UI
+        self.outer = Gtk.Stack()
+        empty = Adw.StatusPage(icon_name="network-server-symbolic", title="No servers yet",
+                               description="Set up a vanilla Minecraft Java or Bedrock server. "
+                                           "The official server software is downloaded from Mojang.")
+        eb = Gtk.Button(label="Set Up a Server", halign=Gtk.Align.CENTER)
+        eb.add_css_class("pill")
+        eb.add_css_class("suggested-action")
+        eb.connect("clicked", lambda *_: NewServerDialog(self).present(self))
+        empty.set_child(eb)
+        self.outer.add_named(empty, "empty")
+
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        main.append(self._build_status_card())
+        main.append(Gtk.Separator())
+        self.stack.set_vexpand(True)
+        main.append(self.stack)
+        self.outer.add_named(main, "main")
+
+        self.stack.add_titled_with_icon(self._build_console(), "console", "Console", "utilities-terminal-symbolic")
+        self.stack.add_titled_with_icon(self._build_players(), "players", "Players", "system-users-symbolic")
+        self.settings = SettingsView(self)
+        self.stack.add_titled_with_icon(self.settings, "settings", "Settings", "emblem-system-symbolic")
+        self.stack.connect("notify::visible-child-name", self._on_tab)
+
+        tv.set_content(self.outer)
+        self.toasts.set_child(tv)
+        self.set_content(self.toasts)
+        self.connect("close-request", self._on_close_request)
+
+        for s in self.cfg.servers:
+            self._make_ctrl(s)
+        self._reload_server_list(select=self.cfg.data.get("selected"))
+        GLib.timeout_add_seconds(1, self._tick)
+
+    # ---- building blocks -------------------------------------------------
+    def _build_status_card(self):
+        card = Gtk.Box(spacing=18)
+        card.add_css_class("status-card")
+
+        self.state_lbl = Gtk.Label(label="Stopped", valign=Gtk.Align.CENTER, width_chars=10)
+        self.state_lbl.add_css_class("state-pill")
+        card.append(self.state_lbl)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
+        self.name_lbl = Gtk.Label(xalign=0, ellipsize=3)
+        self.name_lbl.add_css_class("title-2")
+        self.detail_lbl = Gtk.Label(xalign=0, ellipsize=3, selectable=True)
+        self.detail_lbl.add_css_class("dim-label")
+        info.append(self.name_lbl)
+        info.append(self.detail_lbl)
+        card.append(info)
+
+        pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.count_lbl = Gtk.Label(label="0 / ?")
+        self.count_lbl.add_css_class("player-count")
+        lbl = Gtk.Label(label="players online")
+        lbl.add_css_class("dim-label")
+        lbl.add_css_class("caption")
+        pbox.append(self.count_lbl)
+        pbox.append(lbl)
+        card.append(pbox)
+
+        ubox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.uptime_lbl = Gtk.Label(label="—", width_chars=9)
+        self.uptime_lbl.add_css_class("title-3")
+        ul = Gtk.Label(label="uptime")
+        ul.add_css_class("dim-label")
+        ul.add_css_class("caption")
+        ubox.append(self.uptime_lbl)
+        ubox.append(ul)
+        card.append(ubox)
+
+        btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self.start_btn = self._btn("Start", "media-playback-start-symbolic", "suggested-action",
+                                   lambda *_: self.ctrl and self.ctrl.start())
+        self.restart_btn = self._btn("Restart", "view-refresh-symbolic", None, lambda *_: self.restart_server())
+        self.stop_btn = self._btn("Stop", "media-playback-stop-symbolic", "destructive-action",
+                                  lambda *_: self.ctrl and self.ctrl.stop())
+        for b in (self.start_btn, self.restart_btn, self.stop_btn):
+            btns.append(b)
+        card.append(btns)
+        return card
+
+    def _btn(self, label, icon, css, cb):
+        b = Gtk.Button(child=Adw.ButtonContent(label=label, icon_name=icon))
+        if css:
+            b.add_css_class(css)
+        b.connect("clicked", cb)
+        return b
+
+    def _build_console(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        overlay = Gtk.Overlay()
+        sw = Gtk.ScrolledWindow(vexpand=True)
+        self.console = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                                    wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.console.add_css_class("console-view")
+        sw.set_child(self.console)
+        self.console_sw = sw
+        overlay.set_child(sw)
+        self.autoscroll = Gtk.ToggleButton(icon_name="go-bottom-symbolic", active=True,
+                                           tooltip_text="Auto-scroll to newest output",
+                                           halign=Gtk.Align.END, valign=Gtk.Align.START,
+                                           margin_top=8, margin_end=18)
+        self.autoscroll.add_css_class("osd")
+        self.autoscroll.connect("toggled", lambda b: b.get_active() and self._scroll_end())
+        overlay.add_overlay(self.autoscroll)
+        box.append(overlay)
+        box.append(Gtk.Separator())
+        self.cmdbar = CommandBar(self)
+        box.append(self.cmdbar)
+        return box
+
+    def _build_players(self):
+        page = Adw.PreferencesPage()
+        self.players_group = Adw.PreferencesGroup(title="Online players")
+        refresh = Gtk.Button(child=Adw.ButtonContent(label="Refresh", icon_name="view-refresh-symbolic"))
+        refresh.add_css_class("flat")
+        refresh.set_tooltip_text("Ask the server for the current player list")
+        refresh.connect("clicked", lambda *_: self.ctrl and self.ctrl.send("list"))
+        self.players_group.set_header_suffix(refresh)
+        page.add(self.players_group)
+        self._player_rows = []
+
+        tip = Adw.PreferencesGroup(title="Connecting")
+        self.connect_row = Adw.ActionRow(title="How players connect")
+        self.connect_row.set_use_markup(False)
+        self.connect_row.set_subtitle_selectable(True)
+        tip.add(self.connect_row)
+        page.add(tip)
+        return page
+
+    # ---- server list -----------------------------------------------------
+    def _make_ctrl(self, cfg):
+        c = core.ServerController(cfg, self.cfg.save)
+        buf = Gtk.TextBuffer()
+        buf.create_tag("warn", foreground="#e5a50a")
+        buf.create_tag("error", foreground="#e01b24")
+        buf.create_tag("cmd", foreground="#3584e4", weight=700)
+        buf.create_tag("sys", foreground="#9141ac", style=2)
+        buf.create_mark("end", buf.get_end_iter(), False)
+        self.ctrls[cfg["id"]] = c
+        self.buffers[cfg["id"]] = buf
+        c.connect(self._on_ctrl_event)
+        return c
+
+    def _reload_server_list(self, select=None):
+        ids = [s["id"] for s in self.cfg.servers]
+        self._ids = ids
+        self.server_model.splice(0, self.server_model.get_n_items(),
+                                 [f"{s['name']}  ({'Java' if s['type'] == 'java' else 'Bedrock'})"
+                                  for s in self.cfg.servers])
+        if not ids:
+            self.outer.set_visible_child_name("empty")
+            self.server_dd.set_visible(False)
+            self.ctrl = None
+            self.settings.load(None)
+            self.refresh_java_banner()
+            return
+        self.server_dd.set_visible(True)
+        self.outer.set_visible_child_name("main")
+        idx = ids.index(select) if select in ids else 0
+        if self.server_dd.get_selected() == idx:
+            self._on_select()
+        else:
+            self.server_dd.set_selected(idx)
+
+    def _on_select(self):
+        idx = self.server_dd.get_selected()
+        if not getattr(self, "_ids", None) or idx >= len(self._ids):
+            return
+        sid = self._ids[idx]
+        self.ctrl = self.ctrls[sid]
+        self.cfg.data["selected"] = sid
+        self.cfg.save()
+        self.console.set_buffer(self.buffers[sid])
+        self.cmdbar.set_edition(self.ctrl.cfg["type"])
+        self.settings.load(self.ctrl, force=True)
+        self.refresh_status()
+        self.refresh_players()
+        self.refresh_java_banner()
+        self._scroll_end()
+
+    def add_server(self, cfg):
+        self.cfg.servers.append(cfg)
+        self.cfg.save()
+        c = self._make_ctrl(cfg)
+        self._reload_server_list(select=cfg["id"])
+        c.info(f"Server '{cfg['name']}' added in {cfg['dir']}. Press Start to run it.")
+        self.toast(f"“{cfg['name']}” is ready.")
+
+    def remove_server(self):
+        c = self.ctrl
+        if not c:
+            return
+        if c.is_active() or c.state == State.BUSY:
+            return self.toast("Stop the server first.")
+
+        def do():
+            self.cfg.servers[:] = [s for s in self.cfg.servers if s["id"] != c.cfg["id"]]
+            self.cfg.save()
+            self.ctrls.pop(c.cfg["id"], None)
+            self.buffers.pop(c.cfg["id"], None)
+            self._reload_server_list()
+            self.toast("Server removed from the list. Its files were kept.")
+        confirm(self, f"Remove “{c.cfg['name']}”?",
+                f"The server is removed from this app only. Its files and worlds stay in\n{c.directory}",
+                "Remove", do, destructive=True)
+
+    def kill_server(self):
+        c = self.ctrl
+        if c and c.proc:
+            confirm(self, "Force kill the server?",
+                    "The server process is terminated immediately. Unsaved world changes may be lost. "
+                    "Use this only if the server is not responding to Stop.",
+                    "Force Kill", c.kill, destructive=True)
+
+    def restart_server(self):
+        c = self.ctrl
+        if not c:
+            return
+        if c.players:
+            confirm(self, "Restart the server?",
+                    f"{len(c.players)} player(s) are online and will be disconnected.",
+                    "Restart", c.restart)
+        else:
+            c.restart()
+
+    # ---- events ----------------------------------------------------------
+    def _on_ctrl_event(self, ctrl, what, data):
+        sid = ctrl.cfg["id"]
+        if what == "log":
+            buf = self.buffers.get(sid)
+            if buf is None:
+                return
+            text, tag = data
+            it = buf.get_end_iter()
+            if tag:
+                buf.insert_with_tags_by_name(it, text + "\n", tag)
+            else:
+                buf.insert(it, text + "\n")
+            if buf.get_line_count() > core.ServerController.MAX_LOG + 500:
+                buf.delete(buf.get_start_iter(), buf.get_iter_at_line(500)[1])
+            if ctrl is self.ctrl:
+                self._scroll_end()
+            return
+        if ctrl is not self.ctrl:
+            return
+        if what == "state":
+            self.refresh_status()
+            self.settings._update_buttons()
+            if ctrl.state == State.RUNNING:
+                self.settings.maybe_reload()
+        elif what == "players":
+            self.refresh_status()
+            self.refresh_players()
+        elif what == "progress":
+            self.detail_lbl.set_text(f"Downloading… {data[2]}")
+        elif what == "info":
+            self.refresh_status()
+            self.settings.load(ctrl, force=True)
+            self.refresh_java_banner()
+
+    def _scroll_end(self):
+        if not self.autoscroll.get_active() or self._scroll_pending:
+            return
+        self._scroll_pending = True
+
+        def do():
+            self._scroll_pending = False
+            buf = self.console.get_buffer()
+            self.console.scroll_to_mark(buf.get_mark("end"), 0, False, 0, 1)
+            return False
+        GLib.idle_add(do)
+
+    def _on_tab(self, *_):
+        if self.stack.get_visible_child_name() == "settings":
+            self.settings.maybe_reload()
+
+    def _tick(self):
+        c = self.ctrl
+        if c and c.started_at and c.state != State.STOPPED:
+            self.uptime_lbl.set_text(fmt_duration(time.time() - c.started_at))
+        else:
+            self.uptime_lbl.set_text("—")
+        return True
+
+    # ---- refreshers ------------------------------------------------------
+    def refresh_status(self):
+        c = self.ctrl
+        if not c:
+            return
+        st = c.state
+        self.state_lbl.set_text(st)
+        for cls in ("state-stopped", "state-running", "state-busy", "success", "warning", "error"):
+            self.state_lbl.remove_css_class(cls)
+        if st == State.RUNNING:
+            self.state_lbl.add_css_class("state-running")
+            self.state_lbl.add_css_class("success")
+        elif st == State.STOPPED:
+            self.state_lbl.add_css_class("state-stopped")
+        else:
+            self.state_lbl.add_css_class("state-busy")
+            self.state_lbl.add_css_class("warning")
+        cfg = c.cfg
+        self.name_lbl.set_text(cfg["name"])
+        ed = "Java Edition" if c.is_java else "Bedrock Edition"
+        extra = ""
+        if st == State.STOPPED and c.last_exit not in (None, 0):
+            extra = f" · last exit code {c.last_exit}"
+        self.detail_lbl.set_text(
+            f"{ed} {cfg.get('version') or ''} · port {c.port()} ({'TCP' if c.is_java else 'UDP'})"
+            f" · {c.directory}{extra}")
+        self.count_lbl.set_text(f"{len(c.players)} / {c.max_players or '?'}")
+        self.start_btn.set_sensitive(st == State.STOPPED)
+        self.stop_btn.set_sensitive(st in (State.STARTING, State.RUNNING, State.RESTARTING))
+        self.restart_btn.set_sensitive(st in (State.RUNNING, State.STARTING))
+        self.cmdbar.send_btn.set_sensitive(c.proc is not None)
+
+    def refresh_players(self):
+        for r in self._player_rows:
+            self.players_group.remove(r)
+        self._player_rows = []
+        c = self.ctrl
+        if not c:
+            return
+        self.players_group.set_title(f"Online players ({len(c.players)} of {c.max_players or '?'})")
+        if not c.players:
+            r = Adw.ActionRow(title="No one is online" if c.proc else "The server is not running")
+            r.add_css_class("dim-label")
+            self.players_group.add(r)
+            self._player_rows.append(r)
+        for name in c.players:
+            r = Adw.ActionRow(title=name)
+            r.set_use_markup(False)
+            r.add_prefix(Gtk.Image(icon_name="avatar-default-symbolic"))
+            q = f'"{name}"' if " " in name else name
+            for label, cmd, destructive in (
+                    ("Op", f"op {q}", False),
+                    ("Kick", f"kick {q}", True),
+                    *((("Ban", f"ban {q}", True),) if c.is_java else ())):
+                b = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+                if destructive:
+                    b.add_css_class("destructive-action" if label == "Ban" else "flat")
+                else:
+                    b.add_css_class("flat")
+                if label == "Ban":
+                    b.connect("clicked", lambda _b, n=name, cm=cmd: confirm(
+                        self, f"Ban {n}?", f"{n} will not be able to join until pardoned.", "Ban",
+                        lambda: self.ctrl.send(cm), destructive=True))
+                else:
+                    b.connect("clicked", lambda _b, cm=cmd: self.ctrl.send(cm))
+                r.add_suffix(b)
+            self.players_group.add(r)
+            self._player_rows.append(r)
+        proto = "TCP" if c.is_java else "UDP"
+        self.connect_row.set_subtitle(
+            f"On this network: connect to {lan_ip()} port {c.port()}. "
+            f"For players outside your network, forward {proto} port {c.port()} on your router. "
+            f"If the ufw firewall is enabled: sudo ufw allow {c.port()}/{proto.lower()}")
+
+    def refresh_java_banner(self):
+        c = self.ctrl
+        if not c or not c.is_java:
+            self.banner.set_revealed(False)
+            return
+        req = c.required_java()
+
+        def check():
+            return c.java()
+
+        def done(res):
+            exe, major = res
+            if exe and major and major >= req:
+                self.banner.set_revealed(False)
+            else:
+                found = f" (found Java {major})" if major else ""
+                self.banner.set_title(f"This server needs Java {req} or newer, which is not installed{found}.")
+                self.banner.set_revealed(True)
+        core.run_async(check, done)
+
+    def set_settings_dirty(self, dirty):
+        self._settings_dirty = dirty
+
+    def toast(self, text):
+        self.toasts.add_toast(Adw.Toast.new(text))
+
+    # ---- actions ---------------------------------------------------------
+    def install_java(self):
+        c = self.ctrl
+        if not c:
+            return
+        pkg = f"openjdk-{c.required_java()}-jre-headless"
+        self.banner.set_button_label("")
+        c.info(f"Installing {pkg} (you will be asked for your password)…")
+
+        def job():
+            p = subprocess.Popen(["pkexec", "env", "DEBIAN_FRONTEND=noninteractive",
+                                  "apt-get", "install", "-y", pkg],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in p.stdout:
+                ui(c.log, line.rstrip(), "sys")
+            return p.wait()
+
+        def done(code):
+            self.banner.set_button_label("Install Java…")
+            core.clear_java_cache()
+            if code == 0:
+                c.info(f"{pkg} installed.")
+                self.toast("Java installed.")
+            else:
+                c.info(f"Java installation failed or was cancelled (exit code {code}). "
+                       f"You can install it manually: sudo apt install {pkg}")
+            self.refresh_java_banner()
+
+        def fail(e):
+            self.banner.set_button_label("Install Java…")
+            c.info(f"Could not run the installer: {e}. Run: sudo apt install {pkg}")
+        self.stack.set_visible_child_name("console")
+        core.run_async(job, done, fail)
+
+    def update_server(self):
+        c = self.ctrl
+        if not c:
+            return
+        if c.state != State.STOPPED:
+            return self.toast("Stop the server before updating it.")
+        body = ("The newest official server will be downloaded and installed. "
+                "Worlds and settings are kept, but a new version can't be undone for an existing world"
+                " — make a backup first.")
+        self.stack.set_visible_child_name("console")
+        confirm(self, "Update server software?", body, "Update",
+                lambda: c.run_busy("Updating server", c.update_software,
+                                   lambda ok, r: self.toast(str(r) if ok else f"Update failed: {r}")))
+
+    def backup_world(self):
+        c = self.ctrl
+        if not c:
+            return
+        if c.state != State.STOPPED:
+            return self.toast("Stop the server before backing up, so the world is fully saved.")
+        self.stack.set_visible_child_name("console")
+        c.run_busy("Backing up world", c.backup_world,
+                   lambda ok, r: self.toast("Backup saved." if ok else f"Backup failed: {r}"))
+
+    def about(self):
+        d = Adw.AboutDialog(application_name=APP_NAME, version="1.0",
+                            application_icon="applications-games",
+                            comments="Set up and manage vanilla Minecraft Java and Bedrock servers.\n"
+                                     "Not an official Minecraft product. Not approved by or associated "
+                                     "with Mojang or Microsoft.")
+        d.present(self)
+
+    # ---- quitting --------------------------------------------------------
+    def _on_close_request(self, *_):
+        if self._quitting:
+            return False
+        running = [c for c in self.ctrls.values() if c.proc is not None]
+        busy = [c for c in self.ctrls.values() if c.state == State.BUSY]
+        if busy:
+            self.toast("Please wait for the current download/backup to finish.")
+            return True
+        if not running:
+            return False
+        names = ", ".join(c.cfg["name"] for c in running)
+        confirm(self, "Stop servers and quit?",
+                f"These servers are running: {names}.\nThey will be stopped safely (worlds are saved) "
+                "before the app closes.",
+                "Stop & Quit", lambda: self._stop_all_and_quit(running), destructive=True)
+        return True
+
+    def _stop_all_and_quit(self, running):
+        self._quitting = True
+        for c in running:
+            c._restart_pending = False
+            c.stop()
+        self.toast("Stopping servers…")
+        self.set_sensitive(False)
+
+        def check():
+            if all(c.proc is None for c in running):
+                self.close()
+                return False
+            return True
+        GLib.timeout_add(300, check)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.win = None
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        prov = Gtk.CssProvider()
+        prov.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_activate(self):
+        if not self.win:
+            self.win = MainWindow(self)
+        self.win.present()
+
+
+def main():
+    GLib.set_application_name(APP_NAME)
+    return App().run(sys.argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

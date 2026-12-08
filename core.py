@@ -1,0 +1,821 @@
+"""Backend for Minecraft Server Manager.
+
+Handles downloading/installing the official vanilla servers, running the
+server process, tracking its state and online players, and reading/writing
+server.properties. No GTK widgets live here; UI updates are delivered on the
+GLib main loop through listener callbacks.
+"""
+
+import ctypes
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tarfile
+import threading
+import time
+import urllib.request
+import zipfile
+from collections import deque
+from datetime import datetime
+
+from gi.repository import GLib
+
+# --------------------------------------------------------------------------
+# Constants
+# --------------------------------------------------------------------------
+
+CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "mc-server-manager")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "servers.json")
+DEFAULT_SERVERS_DIR = os.path.expanduser("~/MinecraftServers")
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) MinecraftServerManager/1.0"
+JAVA_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+# Same source the official Bedrock download page uses for its links.
+BEDROCK_LINKS_URL = "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links"
+EULA_URL = "https://aka.ms/MinecraftEULA"
+
+DEFAULT_PORT = {"java": 25565, "bedrock": 19132}
+
+
+class State:
+    STOPPED = "Stopped"
+    STARTING = "Starting"
+    RUNNING = "Running"
+    STOPPING = "Stopping"
+    RESTARTING = "Restarting"
+    BUSY = "Working"  # installing / updating / backing up
+
+    ACTIVE = (STARTING, RUNNING, STOPPING, RESTARTING)
+
+
+def ui(fn, *args):
+    """Run fn(*args) once on the GLib main loop (safe to call from threads)."""
+    def _call():
+        fn(*args)
+        return False
+    GLib.idle_add(_call)
+
+
+def run_async(fn, on_done=None, on_error=None):
+    """Run fn in a worker thread, report the result/exception on the main loop."""
+    def worker():
+        try:
+            res = fn()
+        except Exception as e:  # noqa: BLE001 - reported to the UI
+            if on_error:
+                ui(on_error, e)
+            return
+        if on_done:
+            ui(on_done, res)
+    threading.Thread(target=worker, daemon=True).start()
+
+
+# --------------------------------------------------------------------------
+# Networking / installation
+# --------------------------------------------------------------------------
+
+def _open(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def fetch_json(url):
+    with _open(url) as r:
+        return json.load(r)
+
+
+def download(url, dest, progress=None, sha1=None):
+    tmp = dest + ".part"
+    h = hashlib.sha1()
+    with _open(url, 60) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            f.write(chunk)
+            h.update(chunk)
+            done += len(chunk)
+            if progress:
+                progress(done, total)
+    if sha1 and h.hexdigest() != sha1:
+        os.remove(tmp)
+        raise RuntimeError("Downloaded file failed its checksum check. Please try again.")
+    os.replace(tmp, dest)
+
+
+def java_releases():
+    """Return (latest_release_id, [(id, metadata_url), ...]) newest first."""
+    d = fetch_json(JAVA_MANIFEST_URL)
+    rel = [(v["id"], v["url"]) for v in d["versions"] if v["type"] == "release"]
+    return d["latest"]["release"], rel
+
+
+def bedrock_links():
+    """Return {'release': url, 'preview': url} for the Linux Bedrock server."""
+    d = fetch_json(BEDROCK_LINKS_URL)
+    links = {l["downloadType"]: l["downloadUrl"] for l in d["result"]["links"]}
+    out = {}
+    if links.get("serverBedrockLinux"):
+        out["release"] = links["serverBedrockLinux"]
+    if links.get("serverBedrockPreviewLinux"):
+        out["preview"] = links["serverBedrockPreviewLinux"]
+    if not out:
+        raise RuntimeError("Could not find the Bedrock Linux server download link.")
+    return out
+
+
+def bedrock_version_from_url(url):
+    m = re.search(r"bedrock-server-([\d.]+)\.zip", url)
+    return m.group(1) if m else "unknown"
+
+
+def install_java(cfg, version_id, meta_url, progress, eula):
+    """Download server.jar for the given version into cfg['dir']."""
+    meta = fetch_json(meta_url)
+    server = meta.get("downloads", {}).get("server")
+    if not server:
+        raise RuntimeError(f"Version {version_id} has no official server download.")
+    os.makedirs(cfg["dir"], exist_ok=True)
+    download(server["url"], os.path.join(cfg["dir"], "server.jar"), progress, server.get("sha1"))
+    if eula:
+        write_eula(cfg["dir"])
+    cfg["version"] = version_id
+    cfg["java_major"] = meta.get("javaVersion", {}).get("majorVersion")
+
+
+BEDROCK_PRESERVE = {"server.properties", "allowlist.json", "permissions.json", "whitelist.json"}
+
+
+def install_bedrock(cfg, url, progress, update=False):
+    """Download and extract the Bedrock server zip into cfg['dir'].
+
+    On update, existing config files are kept and worlds are never touched
+    (the official zip does not contain a worlds folder).
+    """
+    d = cfg["dir"]
+    os.makedirs(d, exist_ok=True)
+    zpath = os.path.join(d, ".bedrock-download.zip")
+    download(url, zpath, progress)
+    root = os.path.realpath(d)
+    try:
+        with zipfile.ZipFile(zpath) as z:
+            for info in z.infolist():
+                name = info.filename
+                target = os.path.realpath(os.path.join(d, name))
+                if not target.startswith(root + os.sep):
+                    continue  # unsafe path inside the archive
+                if update and os.path.exists(target) and name in BEDROCK_PRESERVE:
+                    continue
+                if name.startswith("worlds/"):
+                    continue
+                z.extract(info, d)
+    finally:
+        os.remove(zpath)
+    exe = os.path.join(d, "bedrock_server")
+    if not os.path.isfile(exe):
+        raise RuntimeError("The download did not contain bedrock_server.")
+    os.chmod(exe, 0o755)
+    cfg["version"] = bedrock_version_from_url(url)
+
+
+def write_eula(directory):
+    with open(os.path.join(directory, "eula.txt"), "w") as f:
+        f.write("# Accepted via Minecraft Server Manager (%s)\n" % EULA_URL)
+        f.write("# %s\n" % datetime.now().strftime("%a %b %d %H:%M:%S %Y"))
+        f.write("eula=true\n")
+
+
+def eula_accepted(directory):
+    try:
+        with open(os.path.join(directory, "eula.txt")) as f:
+            return any(l.strip().lower() == "eula=true" for l in f)
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------
+# Java runtime detection
+# --------------------------------------------------------------------------
+
+_java_cache = {}
+
+
+def java_major(exe):
+    if exe in _java_cache:
+        return _java_cache[exe]
+    major = None
+    try:
+        out = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=15)
+        m = re.search(r'version "(\d+)(?:\.(\d+))?', out.stderr + out.stdout)
+        if m:
+            major = int(m.group(1))
+            if major == 1 and m.group(2):
+                major = int(m.group(2))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _java_cache[exe] = major
+    return major
+
+
+def find_java(required=None, preferred=None):
+    """Return (path, major_version) of a suitable Java, or the best found, or (None, None)."""
+    if preferred:
+        return preferred, java_major(preferred)
+    cands = []
+    w = shutil.which("java")
+    if w:
+        cands.append(os.path.realpath(w))
+    for p in sorted(glob.glob("/usr/lib/jvm/*/bin/java"), reverse=True):
+        rp = os.path.realpath(p)
+        if rp not in cands:
+            cands.append(rp)
+    best = (None, None)
+    for exe in cands:
+        m = java_major(exe)
+        if m is None:
+            continue
+        if required is None or m >= required:
+            return exe, m
+        if best[1] is None or m > best[1]:
+            best = (exe, m)
+    return best
+
+
+def clear_java_cache():
+    _java_cache.clear()
+
+
+# --------------------------------------------------------------------------
+# server.properties
+# --------------------------------------------------------------------------
+
+def _junescape(s):
+    out, i = [], 0
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            n = s[i + 1]
+            if n == "u" and i + 6 <= len(s):
+                try:
+                    out.append(chr(int(s[i + 2:i + 6], 16)))
+                    i += 6
+                    continue
+                except ValueError:
+                    pass
+            out.append({"t": "\t", "n": "\n", "r": "\r", "f": "\f"}.get(n, n))
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    s = "".join(out)
+    try:  # recombine 😀 style surrogate pairs
+        s = s.encode("utf-16", "surrogatepass").decode("utf-16")
+    except UnicodeError:
+        pass
+    return s
+
+
+def _jescape(v):
+    out = []
+    for i, ch in enumerate(v):
+        o = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch in ":=#!":
+            out.append("\\" + ch)
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == " " and i == 0:
+            out.append("\\ ")
+        elif o < 0x20 or o > 0x7E:
+            b = ch.encode("utf-16-be", "surrogatepass")
+            for j in range(0, len(b), 2):
+                out.append("\\u%04X" % int.from_bytes(b[j:j + 2], "big"))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class PropertiesFile:
+    """Reads/writes server.properties, keeping comments and line order intact."""
+
+    def __init__(self, path, java):
+        self.path = path
+        self.java = java
+        self.load()
+
+    def exists(self):
+        return os.path.isfile(self.path)
+
+    def load(self):
+        self.lines, self.values, self.order, self.index, self.desc = [], {}, [], {}, {}
+        self.mtime = None
+        if not self.exists():
+            return
+        self.mtime = os.path.getmtime(self.path)
+        with open(self.path, encoding="utf-8", errors="surrogateescape") as f:
+            self.lines = f.read().splitlines()
+        last = None
+        for i, line in enumerate(self.lines):
+            s = line.strip()
+            if not s or s[0] in "#!":
+                # Bedrock documents each key with comment lines right below it.
+                if s and last and not self.java:
+                    self.desc.setdefault(last, []).append(s.lstrip("#! ").strip())
+                continue
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.lstrip()
+            if self.java:
+                k, v = _junescape(k), _junescape(v)
+            if k not in self.index:
+                self.order.append(k)
+            self.index[k] = i
+            self.values[k] = v
+            last = k
+
+    def changed_on_disk(self):
+        cur = os.path.getmtime(self.path) if self.exists() else None
+        return cur != self.mtime
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+    def save(self, changes):
+        if self.exists():
+            shutil.copy2(self.path, self.path + ".bak")
+        for k, v in changes.items():
+            enc = _jescape(v) if self.java else v.replace("\n", " ")
+            line = f"{k}={enc}"
+            if k in self.index:
+                self.lines[self.index[k]] = line
+            else:
+                self.lines.append(line)
+                self.index[k] = len(self.lines) - 1
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("\n".join(self.lines) + "\n")
+        os.replace(tmp, self.path)
+        self.load()
+
+
+# --------------------------------------------------------------------------
+# App configuration (list of servers)
+# --------------------------------------------------------------------------
+
+class AppConfig:
+    def __init__(self):
+        self.data = {"servers": [], "selected": None}
+        try:
+            with open(CONFIG_FILE) as f:
+                self.data.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+
+    @property
+    def servers(self):
+        return self.data["servers"]
+
+    def save(self):
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = CONFIG_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.data, f, indent=2)
+        os.replace(tmp, CONFIG_FILE)
+
+
+def new_server_cfg(sid, name, kind, directory, mem_max=2048):
+    return {
+        "id": sid, "name": name, "type": kind, "dir": directory, "version": "",
+        "java_major": None, "mem_min": min(1024, mem_max), "mem_max": mem_max,
+        "java_path": "", "auto_restart": True,
+    }
+
+
+# --------------------------------------------------------------------------
+# Server process controller
+# --------------------------------------------------------------------------
+
+_libc = None
+try:
+    _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+except OSError:
+    pass
+
+
+def _child_setup():
+    # If the manager dies unexpectedly, ask the server to shut down cleanly
+    # (SIGTERM makes both servers save and exit) instead of leaving an
+    # orphaned server nobody can control.
+    if _libc is not None:
+        _libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+RE_JAVA_DONE = re.compile(r"\]: Done \(")
+RE_JAVA_JOIN = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) joined the game$")
+RE_JAVA_LEAVE = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) left the game$")
+RE_JAVA_LIST = re.compile(r"There are (\d+) of a max of (\d+) players online:\s*(.*)$")
+RE_JAVA_STOPPING = re.compile(r"\]: Stopping (the )?server")
+RE_BED_DONE = re.compile(r"Server started\.")
+RE_BED_JOIN = re.compile(r"Player connected: (.+?), xuid")
+RE_BED_LEAVE = re.compile(r"Player disconnected: (.+?), xuid")
+RE_BED_LIST = re.compile(r"There are (\d+)/(\d+) players online")
+
+
+class ServerController:
+    """Owns one server: its process, state, players and console log."""
+
+    MAX_LOG = 5000
+    STOP_TIMEOUT = 120  # seconds before a stuck server is force-killed
+
+    def __init__(self, cfg, save_cfg):
+        self.cfg = cfg
+        self._save_cfg = save_cfg
+        self.proc = None
+        self.state = State.STOPPED
+        self.players = []
+        self.max_players = None
+        self.started_at = None
+        self.last_exit = None
+        self.log_lines = deque(maxlen=self.MAX_LOG)
+        self._listeners = []
+        self._restart_pending = False
+        self._user_stop = False
+        self._bedrock_list_names_next = False
+        self._crash_times = deque(maxlen=5)
+        self._kill_timer = None
+        self._refresh_max_players()
+
+    # ---- basic info ------------------------------------------------------
+    @property
+    def is_java(self):
+        return self.cfg["type"] == "java"
+
+    @property
+    def directory(self):
+        return self.cfg["dir"]
+
+    @property
+    def props(self):
+        return PropertiesFile(os.path.join(self.directory, "server.properties"), self.is_java)
+
+    def port(self):
+        p = self.props.get("server-port")
+        return p or str(DEFAULT_PORT[self.cfg["type"]])
+
+    def is_active(self):
+        return self.state in State.ACTIVE
+
+    def _refresh_max_players(self):
+        mp = self.props.get("max-players")
+        if mp and mp.isdigit():
+            self.max_players = int(mp)
+
+    def required_java(self):
+        return self.cfg.get("java_major") or 21
+
+    def java(self):
+        return find_java(self.required_java(), self.cfg.get("java_path") or None)
+
+    # ---- listeners -------------------------------------------------------
+    def connect(self, cb):
+        self._listeners.append(cb)
+
+    def _emit(self, what, data=None):
+        for cb in list(self._listeners):
+            cb(self, what, data)
+
+    def _set_state(self, st):
+        if st != self.state:
+            self.state = st
+            self._emit("state")
+
+    def log(self, text, tag=None):
+        self.log_lines.append((text, tag))
+        self._emit("log", (text, tag))
+
+    def info(self, text):
+        self.log(f"[Manager] {text}", "sys")
+
+    # ---- control ---------------------------------------------------------
+    def check_ready(self):
+        """Return an error message if the server can't be started, else None."""
+        d = self.directory
+        if self.is_java:
+            if not os.path.isfile(os.path.join(d, "server.jar")):
+                return f"server.jar not found in {d}"
+            exe, major = self.java()
+            if not exe:
+                return f"Java {self.required_java()} or newer is not installed."
+            if major is None or major < self.required_java():
+                return (f"This server needs Java {self.required_java()} or newer, "
+                        f"but only Java {major} was found ({exe}).")
+            if not eula_accepted(d):
+                return "The Minecraft EULA has not been accepted (eula.txt)."
+        else:
+            if not os.path.isfile(os.path.join(d, "bedrock_server")):
+                return f"bedrock_server not found in {d}"
+        return None
+
+    def start(self, restarting=False):
+        if self.proc is not None or self.state == State.BUSY:
+            return False
+        err = self.check_ready()
+        if err:
+            self.info("Cannot start: " + err)
+            self._set_state(State.STOPPED)
+            return False
+        d = self.directory
+        env = os.environ.copy()
+        if self.is_java:
+            exe, _ = self.java()
+            cmd = [exe, f"-Xms{int(self.cfg.get('mem_min', 1024))}M",
+                   f"-Xmx{int(self.cfg.get('mem_max', 2048))}M", "-jar", "server.jar", "nogui"]
+        else:
+            exe = os.path.join(d, "bedrock_server")
+            if not os.access(exe, os.X_OK):
+                os.chmod(exe, 0o755)
+            cmd = [exe]
+            env["LD_LIBRARY_PATH"] = d
+        self.info("Starting: " + " ".join(cmd))
+        if self.is_java and not self.props.exists():
+            self.info("First start: the server will create server.properties and a new world. "
+                      "A 'Failed to load properties' error below is expected this one time.")
+        try:
+            self.proc = subprocess.Popen(
+                cmd, cwd=d, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                bufsize=1, start_new_session=True, preexec_fn=_child_setup)
+        except OSError as e:
+            self.proc = None
+            self.info(f"Failed to start: {e}")
+            self._set_state(State.STOPPED)
+            return False
+        self._user_stop = False
+        self.players = []
+        self._refresh_max_players()
+        self.started_at = time.time()
+        self._set_state(State.RESTARTING if restarting else State.STARTING)
+        self._emit("players")
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        return True
+
+    def send(self, command, echo=True):
+        command = command.strip()
+        if not command:
+            return False
+        if self.proc is None or self.proc.poll() is not None:
+            self.info("The server is not running.")
+            return False
+        if command.startswith("/"):
+            command = command[1:]
+        try:
+            self.proc.stdin.write(command + "\n")
+            self.proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as e:
+            self.info(f"Could not send command: {e}")
+            return False
+        if echo:
+            self.log("> " + command, "cmd")
+        return True
+
+    def stop(self):
+        if self.proc is None:
+            if self.state == State.RESTARTING:  # cancel a pending auto-restart
+                self._set_state(State.STOPPED)
+            return
+        self._user_stop = True
+        if not self._restart_pending:
+            self._set_state(State.STOPPING)
+        self.info("Stopping server…")
+        if not self.send("stop", echo=False):
+            self.proc.terminate()
+        proc = self.proc
+        if self._kill_timer:
+            GLib.source_remove(self._kill_timer)
+        self._kill_timer = GLib.timeout_add_seconds(self.STOP_TIMEOUT, self._force_kill, proc)
+
+    def _force_kill(self, proc):
+        self._kill_timer = None
+        if proc.poll() is None:
+            self.info(f"Server did not stop within {self.STOP_TIMEOUT}s; killing it.")
+            proc.kill()
+        return False
+
+    def kill(self):
+        if self.proc and self.proc.poll() is None:
+            self._user_stop = True
+            self.info("Force-killing server process.")
+            self.proc.kill()
+
+    def restart(self):
+        if self.proc is None:
+            self.start()
+            return
+        self._restart_pending = True
+        self._set_state(State.RESTARTING)
+        self.stop()
+
+    # ---- process output --------------------------------------------------
+    def _reader(self, proc):
+        try:
+            for line in proc.stdout:
+                ui(self._on_line, line.rstrip("\r\n"))
+        except (OSError, ValueError):
+            pass
+        code = proc.wait()
+        ui(self._on_exit, proc, code)
+
+    def _on_line(self, line):
+        tag = None
+        if "ERROR" in line or "Exception" in line or "FATAL" in line:
+            tag = "error"
+        elif "WARN" in line:
+            tag = "warn"
+        self.log(line, tag)
+        if self.is_java:
+            self._parse_java(line)
+        else:
+            self._parse_bedrock(line)
+
+    def _became_ready(self):
+        if self._restart_pending or self._user_stop:
+            return
+        if self.state in (State.STARTING, State.RESTARTING):
+            self.info("Server is up. Players can now connect on port %s." % self.port())
+            self._set_state(State.RUNNING)
+            self.send("list", echo=False)  # sync the player count with the server
+
+    def _add_player(self, name):
+        if name not in self.players:
+            self.players.append(name)
+            self._emit("players")
+
+    def _remove_player(self, name):
+        if name in self.players:
+            self.players.remove(name)
+            self._emit("players")
+
+    def _parse_java(self, line):
+        if RE_JAVA_DONE.search(line):
+            self._became_ready()
+            return
+        m = RE_JAVA_JOIN.search(line)
+        if m:
+            return self._add_player(m.group(1))
+        m = RE_JAVA_LEAVE.search(line)
+        if m:
+            return self._remove_player(m.group(1))
+        m = RE_JAVA_LIST.search(line)
+        if m:
+            self.max_players = int(m.group(2))
+            names = [n.strip() for n in m.group(3).split(",") if n.strip()]
+            self.players = names
+            self._emit("players")
+            return
+        if RE_JAVA_STOPPING.search(line) and self.state == State.RUNNING and not self._restart_pending:
+            self._set_state(State.STOPPING)
+
+    def _parse_bedrock(self, line):
+        if self._bedrock_list_names_next:
+            self._bedrock_list_names_next = False
+            if not line.startswith("["):
+                self.players = [n.strip() for n in line.split(",") if n.strip()]
+                self._emit("players")
+                return
+        if RE_BED_DONE.search(line):
+            self._became_ready()
+            return
+        m = RE_BED_JOIN.search(line)
+        if m:
+            return self._add_player(m.group(1))
+        m = RE_BED_LEAVE.search(line)
+        if m:
+            return self._remove_player(m.group(1))
+        m = RE_BED_LIST.search(line)
+        if m:
+            self.max_players = int(m.group(2))
+            if int(m.group(1)) == 0:
+                self.players = []
+                self._emit("players")
+            else:
+                self._bedrock_list_names_next = True
+            return
+        if "Quit correctly" in line or "Stopping server" in line:
+            if self.state == State.RUNNING and not self._restart_pending:
+                self._set_state(State.STOPPING)
+
+    def _on_exit(self, proc, code):
+        if proc is not self.proc:
+            return
+        if self._kill_timer:
+            GLib.source_remove(self._kill_timer)
+            self._kill_timer = None
+        unexpected = not self._user_stop
+        self.proc = None
+        self.started_at = None
+        self.last_exit = code
+        self.players = []
+        self._emit("players")
+        self.info(f"Server process exited (code {code}).")
+        if self._restart_pending:
+            self._restart_pending = False
+            self.start(restarting=True)
+            return
+        self._set_state(State.STOPPED)
+        if unexpected and self.cfg.get("auto_restart", True):
+            now = time.time()
+            self._crash_times.append(now)
+            recent = [t for t in self._crash_times if now - t < 600]
+            if len(recent) >= 3:
+                self.info("Server stopped unexpectedly 3 times in 10 minutes; "
+                          "not restarting automatically. Check the log above.")
+                return
+            self.info("Server stopped unexpectedly; restarting in 5 seconds…")
+            self._set_state(State.RESTARTING)
+
+            def _again():
+                if self.state == State.RESTARTING and self.proc is None:
+                    if not self.start(restarting=True):
+                        self._set_state(State.STOPPED)
+                return False
+            GLib.timeout_add_seconds(5, _again)
+
+    # ---- maintenance (run while stopped) -------------------------------
+    def run_busy(self, label, fn, on_done=None):
+        """Run fn(progress_cb) in a thread while the server is marked busy."""
+        if self.proc is not None or self.state == State.BUSY:
+            return False
+        self._set_state(State.BUSY)
+        self.info(label + "…")
+        last = [0.0]
+
+        def progress(done, total):
+            now = time.time()
+            if now - last[0] > 0.5 or done == total:
+                last[0] = now
+                pct = f"{done * 100 // total}%" if total else f"{done // 1048576} MB"
+                ui(self._emit, "progress", (done, total, pct))
+
+        def ok(res):
+            self._set_state(State.STOPPED)
+            self._save_cfg()
+            self.info(f"{label}: done. {res or ''}".strip())
+            self._emit("info")
+            if on_done:
+                on_done(True, res)
+
+        def fail(e):
+            self._set_state(State.STOPPED)
+            self.info(f"{label} failed: {e}")
+            if on_done:
+                on_done(False, e)
+
+        run_async(lambda: fn(progress), ok, fail)
+        return True
+
+    def world_dir(self):
+        name = self.props.get("level-name") or ("world" if self.is_java else "Bedrock level")
+        if self.is_java:
+            return os.path.join(self.directory, name)
+        return os.path.join(self.directory, "worlds", name)
+
+    def backup_world(self, progress=None):
+        src = self.world_dir()
+        if not os.path.isdir(src):
+            raise RuntimeError(f"World folder not found: {src}")
+        bdir = os.path.join(self.directory, "backups")
+        os.makedirs(bdir, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.basename(src))
+        dest = os.path.join(bdir, f"{safe}-{stamp}.tar.gz")
+        with tarfile.open(dest, "w:gz") as tar:
+            tar.add(src, arcname=os.path.basename(src))
+        return f"Saved {dest}"
+
+    def update_software(self, progress, channel="release"):
+        cfg = self.cfg
+        if self.is_java:
+            latest, rel = java_releases()
+            if latest == cfg.get("version"):
+                return f"Already on the latest release ({latest})."
+            url = dict(rel)[latest]
+            install_java(cfg, latest, url, progress, eula=False)
+            return f"Updated to Java Edition {latest}."
+        links = bedrock_links()
+        url = links.get(channel) or links["release"]
+        ver = bedrock_version_from_url(url)
+        if ver == cfg.get("version"):
+            return f"Already on the latest version ({ver})."
+        install_bedrock(cfg, url, progress, update=True)
+        return f"Updated to Bedrock {ver}."

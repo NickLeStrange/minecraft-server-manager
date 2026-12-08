@@ -1,0 +1,44 @@
+# Minecraft Server Manager
+
+A GTK4 / libadwaita desktop app for Ubuntu that sets up and runs the official
+vanilla Minecraft dedicated servers (Java Edition and Bedrock Edition).
+
+## Run
+
+```
+./install.sh          # adds it to the app grid (once)
+python3 app.py        # or run it directly
+```
+
+Needs only what Ubuntu's GNOME desktop already includes (Python 3, GTK 4, libadwaita).
+Java Edition servers also need Java: the app tells you which version and offers to
+install it (`openjdk-25-jre-headless` for current releases).
+
+## Features
+
+- **Setup:** pick an edition and version. The app downloads the official server from
+  Mojang (Java: the version manifest; Bedrock: the same link API the
+  minecraft.net download page uses) and accepts the EULA once you agree to it.
+  You can also add a server folder you already have.
+- **Status and controls:** shows Stopped / Starting / Running / Restarting / Stopping,
+  with uptime and Start / Restart / Stop buttons. A server that crashes restarts
+  on its own (at most 3 times in 10 minutes). You can turn this off.
+- **Console and commands:** live log. Pick from about 35 common commands, fill in their
+  fields (a button lists online players for player fields), or type any command.
+  Up and Down keys recall earlier commands.
+- **Players:** a live count and list of who is online, with Op / Kick / Ban buttons.
+- **Settings:** a form for `server.properties` with switches, drop-downs and number
+  fields, plus search. Comments and the layout of the file are kept, and a
+  `server.properties.bak` copy is written on each save.
+- **Maintenance:** update the server to the newest release (worlds and settings are
+  kept) and back up the world (`backups/*.tar.gz`).
+
+Servers go in `~/MinecraftServers/<name>` by default. The app's list of servers is in
+`~/.config/mc-server-manager/servers.json`.
+
+## Notes
+
+- Servers run as child processes of the app. When you close the app, it stops them
+  safely first. If the app crashes, they get SIGTERM, so they save and exit.
+- Ports: Java uses 25565/TCP, Bedrock uses 19132/UDP. If ufw is enabled, open them
+  with `sudo ufw allow 25565/tcp` or `sudo ufw allow 19132/udp`.
