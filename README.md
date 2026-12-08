@@ -36,6 +36,8 @@ install it (`openjdk-25-jre-headless` for current releases).
   and off or remove them (removed packs go to the trash).
   - *Java data packs* go in `<world>/datapacks/`. Packs you turn off move to
     `datapacks-disabled/<world>/`. While the server runs, the app runs `/reload` after a change.
+    Before each start, the app updates the world's data pack lists in `level.dat` to match the folder
+    (a copy of the previous file is kept as `level.dat_mcsm_backup`).
   - *Java resource packs*: a Java server can only send players a download link for one pack,
     so the app keeps your packs in `resourcepacks/` and you pick the one to send. The app
     can share it from this computer while the server runs (default TCP port 25580), or use a

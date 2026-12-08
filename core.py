@@ -639,6 +639,11 @@ class ServerController:
             if not self.is_java:
                 self.packs.sync_bedrock_world()
                 return
+            try:
+                for msg in self.packs.sync_level_dat():
+                    self.info(msg)
+            except packs.PackError as e:
+                self.info(f"Data packs: {e}")
             self._stop_pack_host()
             changes, self._pack_host = self.packs.prepare_java_rp(lambda m: ui(self.info, m))
             self._save_cfg()

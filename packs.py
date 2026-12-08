@@ -20,12 +20,14 @@ Bedrock Edition
 """
 
 import contextlib
+import gzip
 import hashlib
 import json
 import os
 import re
 import shutil
 import socket
+import struct
 import tempfile
 import threading
 import urllib.parse
@@ -332,6 +334,132 @@ def _bedrock_manifest(src):
 
 
 # --------------------------------------------------------------------------
+# level.dat (Java): the world's own record of enabled/disabled data packs
+# --------------------------------------------------------------------------
+# A minimal NBT reader/writer. Everything except compounds and lists is kept
+# as raw bytes, so a file written back is byte-for-byte what was read, apart
+# from the edits made. That is checked before anything is saved.
+
+_NBT_FIXED = {1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}
+_NBT_ARRAY = {7: 1, 11: 4, 12: 8}
+
+
+def _nbt_read(b, p, t):
+    if t in _NBT_FIXED:
+        n = _NBT_FIXED[t]
+        return b[p:p + n], p + n
+    if t in _NBT_ARRAY:
+        (n,) = struct.unpack_from(">i", b, p)
+        end = p + 4 + n * _NBT_ARRAY[t]
+        return b[p:end], end
+    if t == 8:
+        (n,) = struct.unpack_from(">H", b, p)
+        return b[p + 2:p + 2 + n], p + 2 + n
+    if t == 9:
+        et = b[p]
+        (n,) = struct.unpack_from(">i", b, p + 1)
+        p += 5
+        items = []
+        for _ in range(n):
+            v, p = _nbt_read(b, p, et)
+            items.append(v)
+        return [et, items], p
+    if t == 10:
+        entries = []
+        while True:
+            tt = b[p]
+            p += 1
+            if tt == 0:
+                return entries, p
+            name, p = _nbt_read(b, p, 8)
+            v, p = _nbt_read(b, p, tt)
+            entries.append([tt, name, v])
+    raise ValueError(f"unknown NBT tag type {t}")
+
+
+def _nbt_write(out, t, v):
+    if t in _NBT_FIXED or t in _NBT_ARRAY:
+        out += v
+    elif t == 8:
+        out += struct.pack(">H", len(v)) + v
+    elif t == 9:
+        et, items = v
+        out += bytes([et]) + struct.pack(">i", len(items))
+        for it in items:
+            _nbt_write(out, et, it)
+    elif t == 10:
+        for tt, name, val in v:
+            out.append(tt)
+            _nbt_write(out, 8, name)
+            _nbt_write(out, tt, val)
+        out.append(0)
+
+
+def _nbt_child(entries, name, t):
+    for tt, n, v in entries:
+        if tt == t and n == name.encode():
+            return v
+    return None
+
+
+def sync_level_dat(world, present):
+    """Make level.dat agree with the datapacks folder before the server starts.
+
+    `present` is the set of pack names in <world>/datapacks. Removes "file/..."
+    packs that are gone from Enabled (otherwise the server warns "Missing data
+    pack"), and removes packs that are in the folder from Disabled (otherwise a
+    pack turned off with /datapack disable stays off although it is switched
+    on here). Minecraft's own packs are left alone. Returns messages to log.
+    """
+    path = os.path.join(world, "level.dat")
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "rb") as f:
+            packed = f.read()
+        raw = gzip.decompress(packed)
+        if raw[0] != 10:
+            raise ValueError("not an NBT compound")
+        root_name, p = _nbt_read(raw, 1, 8)
+        root, _ = _nbt_read(raw, p, 10)
+        check = bytearray([10])
+        _nbt_write(check, 8, root_name)
+        _nbt_write(check, 10, root)
+        if bytes(check) != raw:
+            raise ValueError("it could not be read back exactly")
+    except (OSError, EOFError, ValueError, IndexError, struct.error, gzip.BadGzipFile) as e:
+        raise PackError(f"level.dat was left unchanged: {e}") from e
+    data = _nbt_child(root, "Data", 10)
+    dps = _nbt_child(data, "DataPacks", 10) if data is not None else None
+    if dps is None:
+        return []
+    ids = {("file/" + n).encode() for n in present}
+    msgs = []
+    for key, drop, why in (
+            ("Enabled", lambda s: s.startswith(b"file/") and s not in ids, "no longer in the datapacks folder"),
+            ("Disabled", lambda s: s in ids, "switched on in the app")):
+        lst = _nbt_child(dps, key, 9)
+        if lst is None or lst[0] != 8:
+            continue
+        gone = [s for s in lst[1] if drop(s)]
+        if gone:
+            lst[1] = [s for s in lst[1] if not drop(s)]
+            names = ", ".join(s.decode("utf-8", "replace")[5:] for s in gone)
+            msgs.append(f"Updated level.dat: removed {names} from its {key.lower()} data packs ({why}).")
+    if not msgs:
+        return []
+    out = bytearray([10])
+    _nbt_write(out, 8, root_name)
+    _nbt_write(out, 10, root)
+    shutil.copy2(path, path + "_mcsm_backup")
+    tmp = path + ".mcsm-tmp"
+    with open(tmp, "wb") as f:
+        f.write(gzip.compress(bytes(out)))
+    os.replace(tmp, path)
+    return msgs
+
+
+# --------------------------------------------------------------------------
 # Serving the Java resource pack
 # --------------------------------------------------------------------------
 
@@ -431,6 +559,10 @@ class PackManager:
                 out.append({"name": n, "path": p, "enabled": enabled, "desc": _java_desc(p),
                             "zip": os.path.isfile(p)})
         return sorted(out, key=lambda x: x["name"].lower())
+
+    def sync_level_dat(self):
+        present = {d["name"] for d in self.list_datapacks() if d["enabled"]}
+        return sync_level_dat(self.ctrl.world_dir(), present)
 
     def set_datapack_enabled(self, item, on):
         dest_dir = self.datapack_dir() if on else self.disabled_dir()
