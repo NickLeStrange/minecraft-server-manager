@@ -14,6 +14,11 @@ Needs only what Ubuntu's GNOME desktop already includes (Python 3, GTK 4, libadw
 Java Edition servers also need Java: the app tells you which version and offers to
 install it (`openjdk-25-jre-headless` for current releases).
 
+## User guide
+
+A friendly, illustrated guide for players is in [`docs/index.html`](docs/index.html). Open it from
+the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any web browser.
+
 ## Features
 
 - **Setup:** pick an edition and version. The app downloads the official server from

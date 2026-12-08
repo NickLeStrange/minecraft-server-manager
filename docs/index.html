@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server Manager Guide</title>
+<style>
+/* ------------------------------------------------------------------
+   Theme: chunky pixel blocks, grass/dirt/stone colours. All original.
+   ------------------------------------------------------------------ */
+:root {
+  --sky1: #7ec8ff; --sky2: #d4efff;
+  --grass: #5fae3c; --grass-dark: #3f8526; --grass-light: #86cf5a;
+  --dirt: #8a5a35; --dirt-dark: #6b4426; --dirt-light: #a8744a;
+  --stone: #9a9a9a; --stone-dark: #6f6f6f;
+  --panel: #f3efe6; --panel-2: #e6dfd0; --ink: #26231f; --muted: #5f5850;
+  --edge-light: #ffffff; --edge-dark: #8b8375;
+  --java: #d9792b; --bedrock: #3c8fd6;
+  --tip: #3f9b3a; --warn: #d4482b; --note: #2f86c9;
+  --code-bg: #2b2a33; --code-ink: #f4f1ea;
+  --link: #1f6fb2;
+  --px: 4px;
+}
+html[data-theme="night"] {
+  --sky1: #0b1230; --sky2: #26305c;
+  --panel: #2b2a30; --panel-2: #36343c; --ink: #eeeae2; --muted: #b9b2a6;
+  --edge-light: #4a4852; --edge-dark: #17161a;
+  --code-bg: #17161c; --link: #7cc0ff;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+  background: linear-gradient(var(--sky1), var(--sky2)) fixed;
+}
+html[data-theme="night"] body::before {          /* a few pixel stars */
+  content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1;
+  background-image:
+    radial-gradient(#fff 1px, transparent 1.5px), radial-gradient(#fff 1px, transparent 1.5px);
+  background-size: 140px 120px, 230px 190px; background-position: 10px 20px, 80px 60px; opacity: .55;
+}
+h1, h2, h3, .pixel { font-family: ui-monospace, "DejaVu Sans Mono", "Ubuntu Mono", monospace; letter-spacing: .5px; }
+h2 { font-size: 1.6rem; margin: 0 0 .6rem; text-shadow: 2px 2px 0 rgba(0,0,0,.18); }
+.emo { text-shadow: none; }
+h3 { font-size: 1.15rem; margin: 1.6rem 0 .4rem; }
+a { color: var(--link); }
+img { max-width: 100%; }
+kbd {
+  font: .85em ui-monospace, monospace; padding: 1px 7px; background: var(--panel-2);
+  border: 2px solid var(--edge-dark); border-top-color: var(--edge-light); border-left-color: var(--edge-light);
+}
+code { font: .9em ui-monospace, monospace; background: var(--panel-2); padding: 1px 5px; }
+
+/* ---- header: a strip of grass on dirt ---- */
+header.hero {
+  position: relative; color: #fff; padding: 28px 24px 34px; text-align: center;
+  background:
+    linear-gradient(var(--grass-light) 0 6px, var(--grass) 6px 22px, transparent 22px),
+    repeating-linear-gradient(90deg, transparent 0 16px, var(--grass-dark) 16px 24px, transparent 24px 40px) 0 22px / 100% 8px no-repeat,
+    repeating-conic-gradient(var(--dirt) 0 25%, var(--dirt-light) 0 30%, var(--dirt) 0 50%, var(--dirt-dark) 0 55%, var(--dirt) 0 100%) 0 0 / 24px 24px;
+  border-bottom: 6px solid var(--dirt-dark);
+}
+header.hero h1 { margin: 18px 0 6px; font-size: clamp(1.7rem, 4vw, 2.6rem); text-shadow: 3px 3px 0 #3b2414; }
+header.hero p { margin: 0 auto; max-width: 700px; font-size: 1.05rem; text-shadow: 2px 2px 0 #3b2414; }
+.logo { width: 72px; height: 72px; image-rendering: pixelated; filter: drop-shadow(4px 4px 0 rgba(0,0,0,.35)); }
+
+/* ---- layout ---- */
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 24px; max-width: 1280px; margin: 24px auto; padding: 0 16px; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } nav.side { position: static !important; max-height: none !important; } }
+
+/* blocky panels with a 3D bevel */
+.panel {
+  background: var(--panel); padding: 22px 26px; margin-bottom: 22px;
+  border: var(--px) solid var(--edge-dark); border-top-color: var(--edge-light); border-left-color: var(--edge-light);
+  box-shadow: 0 0 0 var(--px) #1c1a17, 6px 6px 0 var(--px) rgba(0,0,0,.25);
+}
+section.panel { scroll-margin-top: 16px; }
+section.panel.hidden-by-search { display: none; }
+
+nav.side { position: sticky; top: 16px; align-self: start; max-height: calc(100vh - 32px); overflow: auto; padding: 16px; }
+nav.side ol { list-style: none; padding: 0; margin: 10px 0 0; }
+nav.side li a {
+  display: block; padding: 5px 10px; text-decoration: none; color: var(--ink); border-left: 4px solid transparent;
+}
+nav.side li a:hover { background: var(--panel-2); }
+nav.side li a.active { border-left-color: var(--grass); background: var(--panel-2); font-weight: 700; }
+nav.side li a.dim { opacity: .35; }
+.controls { display: grid; gap: 10px; }
+.controls label.small { font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+input[type=search], select {
+  width: 100%; font: inherit; padding: 8px 10px; color: var(--ink); background: var(--panel-2);
+  border: 3px solid var(--edge-dark); border-bottom-color: var(--edge-light); border-right-color: var(--edge-light);
+}
+
+/* ---- buttons that look like blocks ---- */
+.btn, .seg button {
+  font: 700 .95rem ui-monospace, monospace; cursor: pointer; color: #fff; padding: 7px 14px;
+  background: var(--stone); text-shadow: 2px 2px 0 rgba(0,0,0,.4);
+  border: 3px solid var(--stone-dark); border-top-color: #cfcfcf; border-left-color: #cfcfcf;
+}
+.btn:hover, .seg button:hover { filter: brightness(1.1); }
+.btn:active, .seg button:active { border-color: #cfcfcf; border-top-color: var(--stone-dark); border-left-color: var(--stone-dark); }
+.seg { display: flex; }
+.seg button { flex: 1; padding: 6px 4px; font-size: .85rem; }
+.seg button[aria-pressed="true"] { background: var(--grass); border-color: var(--grass-dark); border-top-color: var(--grass-light); border-left-color: var(--grass-light); }
+.seg button[data-ed="java"][aria-pressed="true"] { background: var(--java); }
+.seg button[data-ed="bedrock"][aria-pressed="true"] { background: var(--bedrock); }
+
+/* ---- edition chips and edition-only blocks ---- */
+.chip { display: inline-block; font: 700 .72rem ui-monospace, monospace; color: #fff; padding: 2px 8px; vertical-align: middle; text-transform: uppercase; letter-spacing: 1px; }
+.chip.java { background: var(--java); } .chip.bedrock { background: var(--bedrock); }
+.ed { border-left: 6px solid; padding: 4px 0 4px 16px; margin: 14px 0; }
+.ed.java { border-color: var(--java); } .ed.bedrock { border-color: var(--bedrock); }
+body[data-edition="java"] .ed.bedrock, body[data-edition="bedrock"] .ed.java { display: none; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.cols > .ed { margin: 0; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+body[data-edition="java"] .cols, body[data-edition="bedrock"] .cols { grid-template-columns: 1fr; }
+
+/* ---- callouts ---- */
+.callout { position: relative; padding: 12px 16px 12px 58px; margin: 16px 0; background: var(--panel-2); border: 3px solid; }
+.callout::before { position: absolute; left: 14px; top: 10px; font-size: 1.5rem; }
+.callout.tip { border-color: var(--tip); } .callout.tip::before { content: "💡"; }
+.callout.warn { border-color: var(--warn); } .callout.warn::before { content: "⚠️"; }
+.callout.note { border-color: var(--note); } .callout.note::before { content: "📘"; }
+.callout b.t { display: block; font-family: ui-monospace, monospace; }
+
+/* ---- quests (checklists with an XP bar) ---- */
+.quest { list-style: none; padding: 0; counter-reset: q; }
+.quest li { counter-increment: q; position: relative; padding: 10px 12px 10px 92px; margin: 8px 0; background: var(--panel-2); border: 2px solid var(--edge-dark); min-height: 48px; }
+.quest li::before { content: counter(q); position: absolute; left: 46px; top: 9px; font: 700 1.1rem ui-monospace, monospace; color: var(--muted); }
+.quest input[type=checkbox] {
+  position: absolute; left: 12px; top: 11px; width: 24px; height: 24px; appearance: none; cursor: pointer;
+  background: var(--panel); border: 3px solid var(--edge-dark);
+}
+.quest input[type=checkbox]:checked { background: var(--grass); border-color: var(--grass-dark); }
+.quest input[type=checkbox]:checked::after { content: "✓"; color: #fff; font: 900 16px/18px sans-serif; display: block; text-align: center; }
+.quest li.done { opacity: .65; }
+.xp { height: 14px; background: #2a2a2a; border: 3px solid #111; margin: 6px 0 2px; position: relative; }
+.xp > span { display: block; height: 100%; width: 0; background: repeating-linear-gradient(90deg, #7fe048 0 18px, #5cbf2a 18px 20px); transition: width .3s; }
+.xp-label { font: .8rem ui-monospace, monospace; color: var(--muted); }
+
+/* ---- tables ---- */
+table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: .95rem; }
+th, td { text-align: left; padding: 8px 10px; border: 2px solid var(--edge-dark); vertical-align: top; }
+th { background: var(--panel-2); font-family: ui-monospace, monospace; }
+
+/* ---- screenshots ---- */
+figure { margin: 16px 0; }
+figure img { display: block; border: 4px solid #1c1a17; cursor: zoom-in; box-shadow: 5px 5px 0 rgba(0,0,0,.25); }
+figcaption { font-size: .88rem; color: var(--muted); margin-top: 6px; }
+#lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 50; cursor: zoom-out; padding: 20px; }
+#lightbox.open { display: flex; }
+#lightbox img { max-height: 95vh; border: 4px solid #fff; }
+
+/* ---- code with copy buttons ---- */
+.cmd { display: flex; align-items: stretch; margin: 10px 0; }
+.cmd pre { flex: 1; margin: 0; padding: 10px 14px; background: var(--code-bg); color: var(--code-ink); overflow-x: auto; font: .95rem ui-monospace, monospace; border: 3px solid #000; }
+.cmd .btn { border-left: 0; }
+
+/* ---- FAQ ---- */
+details { background: var(--panel-2); border: 2px solid var(--edge-dark); margin: 8px 0; }
+details summary { cursor: pointer; padding: 10px 14px; font-weight: 700; list-style: none; }
+details summary::before { content: "▶"; display: inline-block; width: 1.4em; transition: transform .15s; font-size: .8em; }
+details[open] summary::before { transform: rotate(90deg); }
+details > div { padding: 0 16px 12px; }
+
+/* ---- helpers ---- */
+.helper { background: var(--panel-2); border: 3px dashed var(--edge-dark); padding: 14px 18px; margin: 16px 0; }
+.helper .answer { margin-top: 12px; min-height: 1em; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; }
+.result-good { color: var(--tip); font-weight: 700; } .result-bad { color: var(--warn); font-weight: 700; }
+mark { background: #ffe36a; color: #000; }
+.top-btn { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: none; }
+.top-btn.show { display: block; }
+footer { text-align: center; font-size: .85rem; color: var(--muted); padding: 12px 20px 40px; }
+footer .panel { display: inline-block; max-width: 900px; }
+#no-results { display: none; }
+@media print { nav.side, .top-btn, .controls { display: none; } .layout { display: block; } body { background: #fff; } }
+</style>
+</head>
+<body data-edition="both">
+
+<header class="hero">
+  <!-- original pixel-art block (not taken from any game) -->
+  <svg class="logo" viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges">
+    <rect width="16" height="16" fill="#8a5a35"/>
+    <rect width="16" height="5" fill="#5fae3c"/>
+    <rect y="5" width="2" height="2" fill="#5fae3c"/><rect x="5" y="5" width="3" height="1" fill="#5fae3c"/>
+    <rect x="11" y="5" width="2" height="3" fill="#5fae3c"/><rect x="14" y="5" width="2" height="1" fill="#5fae3c"/>
+    <rect x="3" y="0" width="2" height="1" fill="#86cf5a"/><rect x="9" y="1" width="3" height="1" fill="#86cf5a"/>
+    <rect x="3" y="9" width="2" height="2" fill="#6b4426"/><rect x="9" y="11" width="2" height="1" fill="#a8744a"/>
+    <rect x="12" y="13" width="2" height="2" fill="#6b4426"/><rect x="6" y="13" width="1" height="1" fill="#a8744a"/>
+    <rect x="1" y="14" width="2" height="1" fill="#a8744a"/>
+  </svg>
+  <h1>Server Manager Guide</h1>
+  <p>Everything you need to set up your own Minecraft server, invite friends, and add data packs and resource packs. No tech skills needed.</p>
+</header>
+
+<div class="layout">
+  <nav class="side panel" aria-label="Contents">
+    <div class="controls">
+      <label class="small" for="q">Search the guide</label>
+      <input id="q" type="search" placeholder="Try “port” or “data pack”…" autocomplete="off">
+      <label class="small">Show help for</label>
+      <div class="seg" role="group" aria-label="Edition">
+        <button data-ed="both" aria-pressed="true">Both</button>
+        <button data-ed="java" aria-pressed="false">Java</button>
+        <button data-ed="bedrock" aria-pressed="false">Bedrock</button>
+      </div>
+      <button class="btn" id="theme">🌙 Night mode</button>
+    </div>
+    <ol id="toc"></ol>
+  </nav>
+
+  <main>
+    <div class="panel" id="no-results"><b>No matches.</b> Try a shorter word, or clear the search box.</div>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="welcome" data-title="👋 Welcome">
+      <h2><span class="emo">👋</span> Welcome</h2>
+      <p>This app turns your computer into a <b>Minecraft server</b>: a place where your world lives so that you and your friends can play together, even when the person who made the world isn't playing.</p>
+      <p>It uses the <b>official server software</b> from the makers of Minecraft. No mods and no plugins: just the normal game, which is called <b>“vanilla”</b>. You can still add extras that the normal game supports, such as <b>data packs</b> and <b>resource packs</b>.</p>
+
+      <h3>Java or Bedrock? Pick the one your friends play</h3>
+      <p>There are two versions (called <b>editions</b>) of Minecraft, and they can't play together. Ask your friends which one they have:</p>
+      <table>
+        <tr><th></th><th><span class="chip java">Java Edition</span></th><th><span class="chip bedrock">Bedrock Edition</span></th></tr>
+        <tr><td>Who plays it</td><td>Windows, Mac and Linux computers</td><td>Phones, tablets, Windows, Xbox, PlayStation, Switch</td></tr>
+        <tr><td>How to tell</td><td>The title screen says “Java Edition”, and it is started from the Minecraft Launcher</td><td>The menu has a “Marketplace” button</td></tr>
+        <tr><td>Extras it supports</td><td>Data packs and one server resource pack</td><td>Behavior packs and resource packs (often bundled as “add-ons”)</td></tr>
+      </table>
+      <div class="callout note"><b class="t">Good to know</b>Game consoles (Xbox, PlayStation, Switch) can normally only join a few official “featured” servers, so friends on consoles may not be able to join your Bedrock server directly. Phones, tablets and Windows computers can.</div>
+      <p>You can make as many servers as you like, of either edition, and switch between them with the drop-down list at the top left of the app. Use the <b>Show help for</b> buttons on the left to hide the help for the edition you don't use.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="requirements" data-title="🎒 What you need">
+      <h2><span class="emo">🎒</span> What you need</h2>
+      <p>Tick these off as you check them. Your ticks are saved in this page.</p>
+      <div class="xp"><span></span></div><div class="xp-label"></div>
+      <ol class="quest" data-key="req">
+        <li><input type="checkbox" aria-label="done">A computer with <b>Ubuntu 24.04 or newer</b> (or another Linux with the GNOME desktop). The app needs Python 3, GTK 4 and libadwaita, which Ubuntu already includes.</li>
+        <li><input type="checkbox" aria-label="done">An <b>internet connection</b> to download the server software (and for friends to join over the internet).</li>
+        <li><input type="checkbox" aria-label="done">Enough <b>memory (RAM)</b>: at least 4 GB in the computer; 8 GB or more is more comfortable. A small Java server uses 2–4 GB by itself.</li>
+        <li><input type="checkbox" aria-label="done">A few GB of <b>free disk space</b> for worlds and backups. Worlds grow as people explore.</li>
+        <li class="ed java"><input type="checkbox" aria-label="done"><span class="chip java">Java</span> <b>Java</b> (the programming language, not the game edition). Don't worry if you don't have it: the app tells you which version is needed and offers to install it. You'll need your computer password for that.</li>
+        <li class="ed bedrock"><input type="checkbox" aria-label="done"><span class="chip bedrock">Bedrock</span> A normal <b>64-bit Intel or AMD computer</b>. The official Bedrock server does not run on a Raspberry Pi or other ARM computers.</li>
+        <li><input type="checkbox" aria-label="done">Every player needs their <b>own copy of the game</b>, in the same edition as the server.</li>
+        <li><input type="checkbox" aria-label="done">To let friends join <b>over the internet</b> (not just your home Wi-Fi), you need access to your home <b>router</b>'s settings. If that's not your router, ask the person who looks after it (a parent or guardian, for example).</li>
+      </ol>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="install" data-title="📦 Installing the app">
+      <h2><span class="emo">📦</span> Installing the app</h2>
+      <ol class="quest" data-key="install">
+        <li><input type="checkbox" aria-label="done">Put the app's folder somewhere it can stay, for example in your Home folder.</li>
+        <li><input type="checkbox" aria-label="done">Open the folder in the Files app, right-click an empty spot and choose <b>Open in Terminal</b>.</li>
+        <li><input type="checkbox" aria-label="done">Type this and press <kbd>Enter</kbd>:
+          <div class="cmd"><pre>./install.sh</pre><button class="btn copy">Copy</button></div></li>
+        <li><input type="checkbox" aria-label="done">Now find <b>Minecraft Server Manager</b> in your list of apps (press the <kbd>Super</kbd> / Windows key and start typing its name).</li>
+      </ol>
+      <p>You can also start it without installing by running <code>python3 app.py</code> in that folder.</p>
+      <div class="callout tip"><b class="t">Opening this guide</b>In the app, click the menu button <b>☰</b> (top right) and choose <b>User Guide</b>, or press <kbd>F1</kbd>. The Packs tab also has a <b>?</b> button that jumps straight to the pack help.</div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="first-server" data-title="🌱 Your first server">
+      <h2><span class="emo">🌱</span> Setting up your first server</h2>
+      <figure><img src="img/new-server.png" alt="The Set up a new server window"><figcaption>The “Set up a new server” window. Click any picture to make it bigger.</figcaption></figure>
+      <div class="xp"><span></span></div><div class="xp-label"></div>
+      <ol class="quest" data-key="first">
+        <li><input type="checkbox" aria-label="done">Click <b>Set Up a Server</b> (or the <b>+</b> button at the top left if you already have one).</li>
+        <li><input type="checkbox" aria-label="done">Give it a <b>Name</b>. It's only for you, so pick anything, like “Survival with Sam”.</li>
+        <li><input type="checkbox" aria-label="done">Choose the <b>Edition</b>: Java or Bedrock (see <a href="#welcome">Java or Bedrock?</a>).</li>
+        <li><input type="checkbox" aria-label="done">Choose the <b>Version</b>. The newest one is picked for you, and that's usually right.
+          <span class="ed java"><span class="chip java">Java</span> You can pick older versions too. Read <a href="#versions">Older versions</a> first.</span>
+          <span class="ed bedrock"><span class="chip bedrock">Bedrock</span> You can choose the latest <b>release</b> or the <b>preview</b> (test) version. Only players who use the Preview version of the game can join a preview server.</span></li>
+        <li><input type="checkbox" aria-label="done">Leave <b>Install folder</b> as it is, unless you want the server somewhere else. Each server gets its own folder in <code>MinecraftServers</code> in your Home folder.</li>
+        <li class="ed java"><input type="checkbox" aria-label="done"><span class="chip java">Java</span> Set <b>Maximum memory</b>. 2048–4096 MB suits most small servers. Don't give it more than half of your computer's memory.</li>
+        <li><input type="checkbox" aria-label="done">Read the Minecraft <b>EULA</b> (the rules for running a server; click <b>Read it</b>) and switch on <b>I agree to the Minecraft EULA</b>. Servers can't run without this.</li>
+        <li><input type="checkbox" aria-label="done">Click <b>Download &amp; Create</b> and wait for the download to finish.</li>
+        <li><input type="checkbox" aria-label="done">Click <b>Start</b>! The first start takes a little longer because the server builds a new world.</li>
+      </ol>
+      <div class="callout note"><b class="t">Already have a server folder?</b>Choose that folder with <b>Choose…</b>, switch on <b>Use existing server files</b>, and click <b>Add Server</b>. Nothing is downloaded, and your world is kept.</div>
+      <div class="callout tip ed java"><b class="t"><span class="chip java">Java</span> “Needs Java” message?</b>If a yellow bar says Java is not installed, click <b>Install Java…</b>. Type your computer password when asked, and wait until the console says it's done.</div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="running" data-title="▶️ Running your server">
+      <h2><span class="emo">▶️</span> Running your server</h2>
+      <figure><img src="img/console.png" alt="The Console tab with a running server"><figcaption>The top bar shows the server's status, how many players are online and how long it has been running.</figcaption></figure>
+      <h3>Start, Restart, Stop</h3>
+      <table>
+        <tr><th>Status</th><th>What it means</th></tr>
+        <tr><td><b>Stopped</b></td><td>The server is off. Nobody can join.</td></tr>
+        <tr><td><b>Starting</b></td><td>It's loading the world. Wait until it says <b>Running</b>.</td></tr>
+        <tr><td><b>Running</b></td><td>Ready! Friends can join now.</td></tr>
+        <tr><td><b>Restarting / Stopping</b></td><td>Saving the world and shutting down. Give it a moment.</td></tr>
+        <tr><td><b>Working</b></td><td>Busy downloading an update or making a backup.</td></tr>
+      </table>
+      <p><b>Stop</b> always saves the world first. If the server ever crashes, the app restarts it by itself (it gives up after 3 crashes in 10 minutes, so it doesn't loop forever). If a server stops responding completely, use <b>☰ → Force Kill Server</b>. That's a last resort, because the latest changes may not be saved.</p>
+      <p>When you close the app, it safely stops any running servers first.</p>
+
+      <h3>The Console: the server's diary</h3>
+      <p>The Console tab shows everything the server says. The colours help:</p>
+      <ul>
+        <li><b style="color:#9141ac">Purple</b>: messages from this app</li>
+        <li><b style="color:#3584e4">Blue</b>: commands you sent</li>
+        <li><b style="color:#c88a00">Yellow</b>: warnings (usually OK)</li>
+        <li><b style="color:#e01b24">Red</b>: errors. Read these if something isn't working.</li>
+      </ul>
+      <p>At the bottom you can send <b>commands</b> to the server. Pick one from the <b>Command</b> list (like <i>say</i>, <i>gamemode</i> or <i>time set</i>), fill in the boxes, and press <b>Send</b>. The person button next to a player box lists who's online. Or type any command yourself. The <kbd>↑</kbd> and <kbd>↓</kbd> keys bring back earlier commands.</p>
+
+      <h3>Players</h3>
+      <figure><img src="img/players.png" alt="The Players tab"><figcaption>The Players tab: see who's online, and make someone an operator (admin), kick them or ban them.</figcaption></figure>
+      <p><b>Op</b> makes a player an <b>operator</b> (admin), so they can use commands in the game. Only give this to people you trust!</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="friends" data-title="🤝 Letting friends join">
+      <h2><span class="emo">🤝</span> Letting friends join</h2>
+      <p>The <b>Players</b> tab shows, under <b>How players connect</b>, the address to use on your network.</p>
+      <h3>Friends on the same Wi-Fi or network</h3>
+      <div class="cols">
+        <div class="ed java"><p><span class="chip java">Java</span> In the game: <b>Multiplayer → Add Server</b>. For the address, type the IP shown in the Players tab, like <code>192.168.1.20</code>. If you changed the port from 25565, add it after a colon: <code>192.168.1.20:25566</code>.</p></div>
+        <div class="ed bedrock"><p><span class="chip bedrock">Bedrock</span> In the game: <b>Play → Servers → Add Server</b>. Type the IP shown in the Players tab, and port <code>19132</code> (or the one you set). The server may also appear on its own under <b>Friends → LAN Games</b>.</p></div>
+      </div>
+      <h3>Friends somewhere else (over the internet)</h3>
+      <div class="callout warn"><b class="t">Ask first</b>This means changing your home router's settings and giving friends your home's internet address. If you're not the person in charge of the internet at home, ask them before you do this. Only share the address with people you trust, and switch on the <b>whitelist</b> or <b>allowlist</b> (see <a href="#settings">Settings</a>).</div>
+      <ol>
+        <li>Open your router's settings page (often printed on a sticker on the router) and find <b>Port Forwarding</b>.</li>
+        <li>Forward the server's port to this computer's address (the IP shown in the Players tab):
+          <span class="ed java"><span class="chip java">Java</span> port <b>25565</b>, type <b>TCP</b>.</span>
+          <span class="ed bedrock"><span class="chip bedrock">Bedrock</span> port <b>19132</b>, type <b>UDP</b>.</span></li>
+        <li>Find your internet address: search the web for <i>“what is my IP”</i>. Give that address to your friends.</li>
+      </ol>
+      <h3>If the computer has a firewall</h3>
+      <p>Ubuntu's firewall is usually off. If you have turned it on (it's called <b>ufw</b>), let the game through by running one of these in a Terminal:</p>
+      <div class="ed java"><div class="cmd"><pre>sudo ufw allow 25565/tcp</pre><button class="btn copy">Copy</button></div></div>
+      <div class="ed bedrock"><div class="cmd"><pre>sudo ufw allow 19132/udp</pre><button class="btn copy">Copy</button></div></div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="settings" data-title="⚙️ Settings">
+      <h2><span class="emo">⚙️</span> How the settings work</h2>
+      <figure><img src="img/settings.png" alt="The Settings tab"><figcaption>The Settings tab. Use the search box to find a setting quickly.</figcaption></figure>
+      <h3>Manager options (top of the Settings tab)</h3>
+      <p>These belong to this app and change straight away:</p>
+      <table>
+        <tr><th>Option</th><th>What it does</th></tr>
+        <tr><td>Folder button</td><td>Opens the server's folder.</td></tr>
+        <tr><td>Restart automatically after a crash</td><td>Turns the automatic restart on or off.</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> Maximum / Starting memory</td><td>How much RAM the server may use. More memory helps with more players, but leave plenty for your computer.</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> Java executable</td><td>Leave it empty. The app finds Java by itself.</td></tr>
+        <tr><td>Update server software</td><td>Downloads the newest official version. <b>Back up first!</b> (See <a href="#backups">Backups &amp; updates</a>.)</td></tr>
+        <tr><td>Back up world</td><td>Saves a copy of your world.</td></tr>
+      </table>
+      <h3>Server settings (General and Advanced)</h3>
+      <p>These are the server's own settings, stored in a file called <code>server.properties</code>. They appear after the server has been started once, because that's when the file is created. Switches are on/off settings, lists offer choices, and number boxes have <b>−</b> and <b>+</b> buttons.</p>
+      <ul>
+        <li><b>Save</b> writes your changes. Most settings only take effect after a <b>restart</b>.</li>
+        <li><b>Save &amp; Restart</b> (shown while the server runs) does both in one click.</li>
+        <li><b>Revert</b> throws away changes you haven't saved.</li>
+        <li>Each save also keeps the previous file as <code>server.properties.bak</code>, just in case.</li>
+      </ul>
+      <h3>The most useful settings</h3>
+      <table>
+        <tr><th>Setting</th><th>In plain words</th></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> Message of the day</td><td>The text shown under your server's name in the server list.</td></tr>
+        <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> Server name</td><td>The name shown in the server list.</td></tr>
+        <tr><td>Gamemode</td><td>Survival, creative or adventure, for new players.</td></tr>
+        <tr><td>Difficulty</td><td>Peaceful (no monsters) up to hard.</td></tr>
+        <tr><td>Max players</td><td>How many people can be online at once.</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> Whitelist</td><td>When on, only players on the list can join. Add someone with the <i>whitelist add</i> command.</td></tr>
+        <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> Allowlist</td><td>When on, only players on the list can join. Add someone with the <i>allowlist add</i> command.</td></tr>
+        <tr><td>Online mode</td><td>Checks that every player owns the game. <b>Keep it on.</b></td></tr>
+        <tr><td>World name</td><td>The world's folder. <b>Changing it starts a brand-new world</b> (the old one is kept, and you can switch back).</td></tr>
+        <tr><td>World seed</td><td>The “recipe” for a new world. Leave empty for a random one. Only used when a new world is made.</td></tr>
+        <tr><td>View distance</td><td>How far players can see. Lower it if the server is slow (laggy).</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> PvP</td><td>Whether players can hurt each other.</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> Hardcore</td><td>One life only!</td></tr>
+        <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> Allow cheats</td><td>Lets operators use commands in the game.</td></tr>
+        <tr><td>Server port</td><td>The “door number” players connect to. Only change it if two servers run at once: each needs its own port.</td></tr>
+      </table>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="packs-explained" data-title="🧩 What packs are">
+      <h2><span class="emo">🧩</span> What are data packs and resource packs?</h2>
+      <p>Packs are add-ons that the normal (vanilla) game understands. No mods needed.</p>
+      <table>
+        <tr><th>Pack type</th><th>What it changes</th><th>Where it runs</th></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> <b>Data pack</b></td><td>How the game <b>works</b>: recipes, mob drops, new commands, gameplay tweaks, world generation.</td><td>Only on the server. Players don't need to download anything.</td></tr>
+        <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> <b>Behavior pack</b></td><td>Bedrock's version of a data pack: how mobs, items and blocks <b>behave</b>.</td><td>On the server; players receive what they need when they join.</td></tr>
+        <tr><td><b>Resource pack</b></td><td>How the game <b>looks and sounds</b>: textures, models, sounds, fonts.</td><td>On each player's game. The server sends it to players when they join.</td></tr>
+        <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> <b>Add-on</b> (<code>.mcaddon</code>)</td><td>A bundle with a behavior pack and a resource pack together.</td><td>The app unpacks both parts.</td></tr>
+      </table>
+
+      <h3>How each edition handles them</h3>
+      <div class="cols">
+        <div class="ed java">
+          <p><span class="chip java">Java</span></p>
+          <ul>
+            <li>You can use <b>many data packs</b> at once.</li>
+            <li>Data packs are stored inside the world, in <code>world/datapacks</code>. Packs you switch off are moved to <code>datapacks-disabled</code>.</li>
+            <li>While the server runs, switching a data pack on or off works <b>straight away</b> (the app tells the server to reload).</li>
+            <li>A Java server can send only <b>one resource pack</b>. It can't hold the pack itself, so it gives players a <b>download link</b>. The app can share the file from your computer for you.</li>
+            <li>Resource pack changes apply the next time the server <b>starts</b>.</li>
+          </ul>
+        </div>
+        <div class="ed bedrock">
+          <p><span class="chip bedrock">Bedrock</span></p>
+          <ul>
+            <li>You can use <b>many behavior packs and resource packs</b> at once.</li>
+            <li>They're stored in the server's <code>behavior_packs</code> and <code>resource_packs</code> folders, and the app adds them to the world's pack list.</li>
+            <li>The server sends resource packs to players itself. No link needed.</li>
+            <li>Every change needs a server <b>restart</b>.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="helper">
+        <b class="pixel">🔎 What kind of file do I have?</b>
+        <p>Click the type of file you downloaded:</p>
+        <div class="choice" id="filetype">
+          <button class="btn" data-k="zip">.zip</button>
+          <button class="btn" data-k="mcpack">.mcpack</button>
+          <button class="btn" data-k="mcaddon">.mcaddon</button>
+          <button class="btn" data-k="folder">A folder</button>
+          <button class="btn" data-k="mcworld">.mcworld / .mctemplate</button>
+          <button class="btn" data-k="jar">.jar</button>
+        </div>
+        <div class="answer" id="filetype-answer"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="get-packs" data-title="🛒 Getting packs">
+      <h2><span class="emo">🛒</span> Where to get packs</h2>
+      <p>We suggest these free websites. They have lots of small, “still feels like Minecraft” improvements that you pick and choose.</p>
+      <div class="cols">
+        <div class="ed java">
+          <h3><span class="chip java">Java</span> Vanilla Tweaks</h3>
+          <p><a href="https://vanillatweaks.net/" target="_blank" rel="noopener">vanillatweaks.net</a> has <b>Data Packs</b>, <b>Crafting Tweaks</b> (also data packs) and <b>Resource Packs</b>.</p>
+          <ol>
+            <li>Choose the section you want, for example <b>Data Packs</b>.</li>
+            <li><b>Choose the Minecraft version that matches your server.</b> This matters!</li>
+            <li>Click the packs you like.</li>
+            <li>Download. You get a single <code>.zip</code> file. <b>Don't unzip it</b>: the app opens it for you, even when it contains several packs inside.</li>
+            <li>Add it in the app (see <a href="#add-packs">Adding packs</a>).</li>
+          </ol>
+          <p>For resource packs, Vanilla Tweaks puts all your choices into <b>one</b> pack, which is just what a Java server needs.</p>
+        </div>
+        <div class="ed bedrock">
+          <h3><span class="chip bedrock">Bedrock</span> Bedrock Tweaks</h3>
+          <p>Vanilla Tweaks itself is for Java only. For Bedrock, use <a href="https://bedrocktweaks.net/" target="_blank" rel="noopener">bedrocktweaks.net</a>, a fan-made Bedrock version of it with <b>Resource Packs</b>, <b>Add-ons</b> and <b>Crafting Tweaks</b>.</p>
+          <ol>
+            <li>Choose a section and click the tweaks you like.</li>
+            <li>Download. You'll get a <code>.mcpack</code>, <code>.mcaddon</code> or <code>.zip</code> file. <b>Don't open it with Minecraft</b>: keep the file.</li>
+            <li>Add it in the app (see <a href="#add-packs">Adding packs</a>).</li>
+          </ol>
+          <p>Some tweaks may not be updated for the very latest Bedrock version yet. If one doesn't work, check the site for a note about versions.</p>
+        </div>
+      </div>
+      <div class="callout warn"><b class="t">Stay safe</b>Only download packs from websites you trust. Never download “packs” that are programs (like <code>.exe</code> or <code>.sh</code> files). These websites are run by fans, and they're not part of this app or of Minecraft.</div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="add-packs" data-title="➕ Adding packs">
+      <h2><span class="emo">➕</span> Adding packs in the app</h2>
+      <p>Select your server in the top-left list, then open the <b>Packs</b> tab.</p>
+      <ol class="quest" data-key="add">
+        <li><input type="checkbox" aria-label="done">Click <b>Add Files…</b> and choose one or more pack files (<code>.zip</code>, <code>.mcpack</code>, <code>.mcaddon</code>). Or click <b>Add Folders…</b> for unzipped pack folders. You can also simply <b>drag files onto the Packs tab</b>.</li>
+        <li><input type="checkbox" aria-label="done">The app figures out what each pack is and puts it in the right place. A message at the bottom tells you what was added. If something couldn't be added, the <b>Console</b> tab explains why.</li>
+        <li><input type="checkbox" aria-label="done">Use the <b>switch</b> next to a pack to turn it on or off. The <b>bin</b> button removes it (it goes to your computer's <b>Trash</b>, so you can get it back).</li>
+        <li><input type="checkbox" aria-label="done">Restart the server if needed. The app tells you when.</li>
+      </ol>
+      <p>To update a pack, just add the newer file. It replaces the old one and stays switched on or off as before.</p>
+
+      <div class="ed java">
+        <h3><span class="chip java">Java</span> Data packs</h3>
+        <figure><img src="img/packs-java.png" alt="Packs tab for a Java server"><figcaption>Java data packs with on/off switches, and the resource pack list below.</figcaption></figure>
+        <p>Switch packs on and off whenever you like. While the server is running, the app reloads the data packs for you, so changes work straight away.</p>
+        <p>To check what's loaded, type <code>datapack list</code> in the command box on the Console tab and press <b>Send</b>.</p>
+
+        <h3 id="java-rp"><span class="chip java">Java</span> The resource pack</h3>
+        <p>Pick <b>one</b> pack in the <b>Resource pack</b> list (or <b>No resource pack</b>). Then <b>restart</b> the server. When players join, the game asks them whether to download it.</p>
+        <figure><img src="img/packs-java-sharing.png" alt="Resource pack sharing settings"><figcaption>Choose the pack to send, and how players download it.</figcaption></figure>
+        <p><b>How players download it</b> has two choices:</p>
+        <ul>
+          <li><b>This computer</b> (easiest): the app shares the pack file itself while the server runs, on port <b>25580</b>.
+            <ul>
+              <li>Friends on your network: nothing else to do.</li>
+              <li>Friends over the internet: also forward port <b>25580 TCP</b> on your router (just like the game port), and type your internet address (search “what is my IP”) into <b>Address players use</b>.</li>
+            </ul></li>
+          <li><b>My own download link</b>: upload the same <code>.zip</code> to a site that gives a <i>direct</i> download link (a link that downloads the file straight away, not a web page), and paste it in.</li>
+        </ul>
+        <p>Switch on <b>Players must accept the pack</b> if everyone must use it. Players who say no are then disconnected.</p>
+        <div class="cmd"><pre>sudo ufw allow 25580/tcp</pre><button class="btn copy">Copy</button></div>
+        <p style="font-size:.9rem;color:var(--muted)">(Only needed if the ufw firewall is switched on.)</p>
+      </div>
+
+      <div class="ed bedrock">
+        <h3><span class="chip bedrock">Bedrock</span> Behavior packs and resource packs</h3>
+        <figure><img src="img/packs-bedrock.png" alt="Packs tab for a Bedrock server"><figcaption>Bedrock packs: behavior packs and resource packs, each with an on/off switch.</figcaption></figure>
+        <p>Add-ons (<code>.mcaddon</code>) are split into their parts automatically. After any change, <b>restart</b> the server. Players are asked to download resource packs when they join. Switch on <b>Players must accept resource packs</b> to make them required.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="pack-checklist" data-title="✅ Making packs work">
+      <h2><span class="emo">✅</span> What packs need to work</h2>
+      <p>If a pack doesn't seem to do anything, go through its checklist.</p>
+      <div class="ed java">
+        <h3><span class="chip java">Java</span> Data pack checklist</h3>
+        <ol class="quest" data-key="chk-dp">
+          <li><input type="checkbox" aria-label="done">It was made for <b>your server's Minecraft version</b>. A pack for another version may show red errors in the Console, or simply do nothing.</li>
+          <li><input type="checkbox" aria-label="done">It's a real data pack: a <code>.zip</code> or folder with a <code>pack.mcmeta</code> file and a <code>data</code> folder inside. (The app checks this for you.)</li>
+          <li><input type="checkbox" aria-label="done">Its switch is <b>on</b> in the Packs tab.</li>
+          <li><input type="checkbox" aria-label="done">The server was running when you switched it on (it reloads automatically), or it has been started since.</li>
+          <li><input type="checkbox" aria-label="done">It shows up when you send <code>datapack list</code> on the Console tab.</li>
+          <li><input type="checkbox" aria-label="done"><b>World generation packs</b> (new biomes, structures, terrain) only change <b>new worlds</b> and land nobody has explored yet. Add them <b>before the first start</b>, or start a new world by changing <b>World name</b> in Settings.</li>
+        </ol>
+        <h3><span class="chip java">Java</span> Resource pack checklist</h3>
+        <ol class="quest" data-key="chk-jrp">
+          <li><input type="checkbox" aria-label="done">It's chosen in the <b>Resource pack</b> list, and the server has been <b>restarted</b> since.</li>
+          <li><input type="checkbox" aria-label="done">The Console shows <i>“Players will be offered resource pack …”</i> when the server starts.</li>
+          <li><input type="checkbox" aria-label="done">Players can reach the download: same network, or port <b>25580</b> forwarded and <b>Address players use</b> set to your internet address.</li>
+          <li><input type="checkbox" aria-label="done">It's smaller than <b>250 MB</b> (the game won't download anything bigger).</li>
+          <li><input type="checkbox" aria-label="done">Players clicked <b>Yes</b> when asked to download it. (If they said no, they can change it for this server in their game's server list: <b>Edit → Server Resource Packs</b>.)</li>
+          <li><input type="checkbox" aria-label="done">It was made for the players' game version. If not, players see a warning that it's for an older or newer version, and some parts may look wrong.</li>
+        </ol>
+      </div>
+      <div class="ed bedrock">
+        <h3><span class="chip bedrock">Bedrock</span> Pack checklist</h3>
+        <ol class="quest" data-key="chk-bp">
+          <li><input type="checkbox" aria-label="done">It's for the same (or an older) Bedrock version than the server. Packs made for a <b>newer</b> game version are ignored.</li>
+          <li><input type="checkbox" aria-label="done">Its switch is <b>on</b> in the Packs tab, and the server has been <b>restarted</b> since.</li>
+          <li><input type="checkbox" aria-label="done">Players accepted the download when they joined.</li>
+          <li><input type="checkbox" aria-label="done"><b>Experimental packs:</b> some add-ons need a game setting called an <b>experiment</b> (for example “Beta APIs”). Those can only be switched on when a world is <b>created in the game</b>, not on the server. To use such a pack: create a world in the game with the experiment on, then copy that world's folder into the server's <code>worlds</code> folder and set <b>World name</b> in Settings to the folder's name.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="versions" data-title="🕰️ Older versions">
+      <h2><span class="emo">🕰️</span> Using older server versions</h2>
+      <div class="ed java">
+        <p><span class="chip java">Java</span> The app can install <b>any</b> official Java release. Older versions are great for playing with friends who haven't updated, or for packs that only exist for an older version. Pick a version range to see what works:</p>
+        <div class="helper">
+          <label class="small pixel" for="ver">My server version is…</label>
+          <select id="ver">
+            <option value="">Choose…</option>
+            <option value="26">26.1 or newer (the newest)</option>
+            <option value="1205">1.20.5 – 1.21.11</option>
+            <option value="118">1.18 – 1.20.4</option>
+            <option value="117">1.17 – 1.17.1</option>
+            <option value="113">1.13 – 1.16.5</option>
+            <option value="17">1.7 – 1.12.2</option>
+            <option value="old">Older than 1.7</option>
+          </select>
+          <div class="answer" id="ver-answer"></div>
+        </div>
+        <div class="callout warn"><b class="t">Old versions and safety</b>Versions older than <b>1.18.1</b> have a known security problem (called “Log4Shell”) that lets other people attack the server computer through chat messages. If you play an old version, only invite people you trust, keep the <b>whitelist</b> on, and don't share the address publicly.</div>
+        <div class="callout note"><b class="t">Worlds only go forward</b>You can open an old world in a newer version, but <b>not</b> the other way round: opening a world in an older version than it was last played in can break it. Always <a href="#backups">back up</a> before changing versions.</div>
+        <p>Players must use the <b>same version</b> as the server. In the Minecraft Launcher they can make an <b>Installation</b> for that version.</p>
+      </div>
+      <div class="ed bedrock">
+        <p><span class="chip bedrock">Bedrock</span> The app always installs the <b>newest</b> Bedrock server (release or preview). Phones, consoles and Windows usually update the game automatically, and Bedrock players can only join a server of the <b>same version</b>. So when players see “Outdated server”, click <b>Update…</b> in Settings to catch up.</p>
+        <p>Packs list the oldest game version they need. A pack made for a newer version than the server is ignored until the server is updated.</p>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="backups" data-title="💾 Backups & updates">
+      <h2><span class="emo">💾</span> Backups &amp; updates</h2>
+      <ul>
+        <li><b>Back up world</b> (Settings tab) saves a <code>.tar.gz</code> copy of your world into the <code>backups</code> folder inside the server folder. Stop the server first, so the world is fully saved. To restore one, open it with the Files app and copy the world folder back.</li>
+        <li><b>Update server software</b> downloads the newest version. Your world, settings and packs are kept, but you can't go back to the old version with that world, so <b>back up first</b>.</li>
+        <li class="ed java"><span class="chip java">Java</span> Data packs are kept inside the world folder, so they're in your backups too.</li>
+        <li><b>☰ → Open Server Folder</b> shows all the server's files.</li>
+        <li><b>☰ → Remove Server from List</b> only removes it from the app. Its files and worlds stay on your computer.</li>
+      </ul>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="faq" data-title="🛠️ Troubleshooting">
+      <h2><span class="emo">🛠️</span> Troubleshooting</h2>
+      <p>First, look at the <b>Console</b> tab: red lines usually explain the problem.</p>
+      <details><summary>The server won't start</summary><div>
+        <ul>
+          <li class="ed java"><span class="chip java">Java</span> A yellow bar about Java? Click <b>Install Java…</b>.</li>
+          <li>“Address already in use” or “port”: another server (or program) uses the same port. Stop the other server, or give this one a different <b>Server port</b> in Settings.</li>
+          <li>The EULA isn't accepted: remove the server from the list and add it again with <b>Use existing server files</b>, switching on the EULA.</li>
+        </ul></div></details>
+      <details><summary>My friends can't connect</summary><div>
+        <ul>
+          <li>Is the server <b>Running</b> (green)?</li>
+          <li>Same network: use the IP from the Players tab, not your internet address.</li>
+          <li>Over the internet: check the port forwarding (right port, right <b>TCP/UDP</b> type, right computer address) and give them your internet address.</li>
+          <li>Whitelist/allowlist on? Add them with the <i>whitelist add</i> / <i>allowlist add</i> command.</li>
+          <li>Same game version as the server?</li>
+          <li class="ed bedrock"><span class="chip bedrock">Bedrock</span> Friends on Xbox, PlayStation or Switch can usually only join featured servers (see <a href="#welcome">Welcome</a>).</li>
+        </ul></div></details>
+      <details class="ed java"><summary><span class="chip java">Java</span> A data pack does nothing</summary><div>Go through the <a href="#pack-checklist">data pack checklist</a>. The most common cause is a pack made for a different Minecraft version: download it again for your server's version.</div></details>
+      <details class="ed java"><summary><span class="chip java">Java</span> Players don't get the resource pack</summary><div>
+        <ul>
+          <li>Did you restart the server after choosing it?</li>
+          <li>The Console says “Could not share the resource pack on port 25580”: another program uses that port. Pick another port in the Packs tab and restart.</li>
+          <li>Friends over the internet: forward port 25580 (TCP) too, and set <b>Address players use</b> to your internet address.</li>
+          <li>Using your own link? It must download the exact same file. If you change the pack, upload it again.</li>
+        </ul></div></details>
+      <details class="ed bedrock"><summary><span class="chip bedrock">Bedrock</span> An add-on doesn't work</summary><div>Restart the server after adding it. Check that it's made for your Bedrock version, and whether it needs an experiment (see the <a href="#pack-checklist">pack checklist</a>).</div></details>
+      <details><summary>The Settings tab is nearly empty</summary><div>Start the server once. It creates its settings file the first time it starts, and then the settings appear.</div></details>
+      <details><summary>I want a fresh new world</summary><div>Change <b>World name</b> in Settings to something new, and restart. The old world is kept, so change the name back to return to it.</div></details>
+      <details><summary>I removed a pack by mistake</summary><div>It's in your computer's <b>Trash</b>. Restore it from there, or simply add it again.</div></details>
+      <details><summary>The server keeps crashing</summary><div>After 3 crashes in 10 minutes the app stops restarting it. Scroll up in the Console to the first red lines. Recently added packs are a common cause: switch them off and try again.</div></details>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="glossary" data-title="📖 Words explained">
+      <h2><span class="emo">📖</span> Words explained</h2>
+      <table>
+        <tr><th>Word</th><th>Meaning</th></tr>
+        <tr><td>Server</td><td>The program that runs the world so others can join.</td></tr>
+        <tr><td>Vanilla</td><td>The normal game, without mods.</td></tr>
+        <tr><td>Edition</td><td>Java or Bedrock: the two kinds of Minecraft.</td></tr>
+        <tr><td>EULA</td><td>The rules from the makers of Minecraft that you agree to before running a server.</td></tr>
+        <tr><td>IP address</td><td>A computer's address on a network, like <code>192.168.1.20</code>.</td></tr>
+        <tr><td>Port</td><td>A “door number” on a computer. Each server listens on its own port.</td></tr>
+        <tr><td>Port forwarding</td><td>A router setting that lets people from the internet reach a port on your computer.</td></tr>
+        <tr><td>TCP / UDP</td><td>Two kinds of network traffic. Java uses TCP; Bedrock uses UDP.</td></tr>
+        <tr><td>Operator (op)</td><td>A player with admin powers.</td></tr>
+        <tr><td>Console</td><td>Where the server's messages appear and where you type commands.</td></tr>
+        <tr><td>server.properties</td><td>The server's settings file, edited in the Settings tab.</td></tr>
+        <tr><td>Seed</td><td>The “recipe” that decides what a new world looks like.</td></tr>
+        <tr><td>Whitelist / allowlist</td><td>A list of players allowed to join.</td></tr>
+      </table>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="panel">Minecraft is a trademark of Mojang Synergies AB. Minecraft Server Manager and this guide are not official Minecraft products, and are not approved by or associated with Mojang or Microsoft. Vanilla Tweaks and Bedrock Tweaks are independent fan websites.</div>
+</footer>
+
+<button class="btn top-btn" id="top" title="Back to top">▲ Top</button>
+<div id="lightbox" role="dialog" aria-label="Enlarged picture"><img alt=""></div>
+
+<script>
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("msm-guide:" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("msm-guide:" + k, JSON.stringify(v)); } catch {} },
+  };
+  const sections = $$("main section.panel");
+
+  /* ---- table of contents + highlight of the section you're reading ---- */
+  const toc = $("#toc");
+  sections.forEach(s => {
+    const li = document.createElement("li");
+    li.innerHTML = `<a href="#${s.id}">${s.dataset.title}</a>`;
+    toc.append(li);
+  });
+  const links = $$("#toc a");
+  const spy = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) links.forEach(a => a.classList.toggle("active", a.getAttribute("href") === "#" + e.target.id));
+    });
+  }, { rootMargin: "-10% 0px -75% 0px" });
+  sections.forEach(s => spy.observe(s));
+
+  /* ---- day / night ---- */
+  const themeBtn = $("#theme");
+  const setTheme = t => {
+    document.documentElement.dataset.theme = t;
+    themeBtn.textContent = t === "night" ? "☀️ Day mode" : "🌙 Night mode";
+    store.set("theme", t);
+  };
+  setTheme(store.get("theme", matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "day"));
+  themeBtn.onclick = () => setTheme(document.documentElement.dataset.theme === "night" ? "day" : "night");
+
+  /* ---- edition filter ---- */
+  const setEdition = ed => {
+    document.body.dataset.edition = ed;
+    $$(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.ed === ed));
+    store.set("edition", ed);
+    updateXP();
+  };
+  $$(".seg button").forEach(b => b.onclick = () => setEdition(b.dataset.ed));
+
+  /* ---- quests: saved ticks and XP bars ---- */
+  function updateXP() {
+    $$("section").forEach(sec => {
+      const bar = $(".xp > span", sec), label = $(".xp-label", sec);
+      if (!bar) return;
+      const boxes = $$(".quest input", sec).filter(i => getComputedStyle(i.closest("li")).display !== "none");
+      const done = boxes.filter(i => i.checked).length;
+      bar.style.width = boxes.length ? (100 * done / boxes.length) + "%" : "0";
+      label.textContent = done === boxes.length && boxes.length ? `All ${done} done. Level up! 🎉` : `${done} of ${boxes.length} done`;
+    });
+  }
+  $$(".quest").forEach(list => {
+    const key = "quest:" + list.dataset.key, saved = store.get(key, []);
+    $$("input", list).forEach((box, i) => {
+      box.checked = !!saved[i];
+      box.closest("li").classList.toggle("done", box.checked);
+      box.onchange = () => {
+        box.closest("li").classList.toggle("done", box.checked);
+        store.set(key, $$("input", list).map(b => b.checked));
+        updateXP();
+      };
+    });
+  });
+  setEdition(store.get("edition", "both"));
+
+  /* ---- search ---- */
+  const q = $("#q");
+  const clearMarks = () => $$("mark").forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+  function mark(el, word) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => n.parentElement.closest("script,style,button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+    const hits = [];
+    while (walker.nextNode()) if (walker.currentNode.nodeValue.toLowerCase().includes(word)) hits.push(walker.currentNode);
+    hits.forEach(node => {
+      const frag = document.createDocumentFragment(), text = node.nodeValue, low = text.toLowerCase();
+      let i = 0, j;
+      while ((j = low.indexOf(word, i)) !== -1) {
+        frag.append(text.slice(i, j));
+        const m = document.createElement("mark"); m.textContent = text.slice(j, j + word.length); frag.append(m);
+        i = j + word.length;
+      }
+      frag.append(text.slice(i));
+      node.replaceWith(frag);
+    });
+  }
+  let timer;
+  q.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      clearMarks();
+      document.body.normalize();
+      const word = q.value.trim().toLowerCase();
+      let shown = 0;
+      sections.forEach((s, i) => {
+        const hit = !word || s.textContent.toLowerCase().includes(word);
+        s.classList.toggle("hidden-by-search", !hit);
+        links[i].classList.toggle("dim", !hit);
+        if (hit) shown++;
+        if (hit && word.length > 1) {
+          mark(s, word);
+          $$("details", s).forEach(d => { if (d.textContent.toLowerCase().includes(word)) d.open = true; });
+        }
+      });
+      $("#no-results").style.display = shown ? "none" : "block";
+    }, 150);
+  };
+
+  /* ---- copy buttons ---- */
+  $$(".copy").forEach(btn => btn.onclick = async () => {
+    const text = btn.previousElementSibling.textContent;
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      const r = document.createRange(); r.selectNodeContents(btn.previousElementSibling);
+      getSelection().removeAllRanges(); getSelection().addRange(r); document.execCommand("copy");
+    }
+    btn.textContent = "Copied!"; setTimeout(() => btn.textContent = "Copy", 1400);
+  });
+
+  /* ---- picture zoom ---- */
+  const lb = $("#lightbox");
+  $$("figure img").forEach(img => img.onclick = () => { $("img", lb).src = img.src; $("img", lb).alt = img.alt; lb.classList.add("open"); });
+  lb.onclick = () => lb.classList.remove("open");
+  addEventListener("keydown", e => { if (e.key === "Escape") lb.classList.remove("open"); });
+
+  /* ---- back to top ---- */
+  const top = $("#top");
+  addEventListener("scroll", () => top.classList.toggle("show", scrollY > 600), { passive: true });
+  top.onclick = () => scrollTo({ top: 0 });
+
+  /* ---- "what kind of file" helper ---- */
+  const FILES = {
+    zip: `<b>A .zip file</b> can be several things, and the app works it out for you:<ul>
+      <li><span class="chip java">Java</span> a <b>data pack</b> (has a <code>data</code> folder inside), a <b>resource pack</b> (has an <code>assets</code> folder), or a bundle of several packs, like the Vanilla Tweaks downloads.</li>
+      <li><span class="chip bedrock">Bedrock</span> sometimes a behavior or resource pack (has a <code>manifest.json</code> file).</li></ul>
+      Add it with <b>Add Files…</b> without unzipping it.`,
+    mcpack: `<span class="chip bedrock">Bedrock</span> <b>A .mcpack</b> is one Bedrock pack: a behavior pack or a resource pack. Add it with <b>Add Files…</b> on a Bedrock server.`,
+    mcaddon: `<span class="chip bedrock">Bedrock</span> <b>A .mcaddon</b> is a bundle, usually a behavior pack <i>and</i> a resource pack. The app unpacks both parts. Add it with <b>Add Files…</b> on a Bedrock server.`,
+    folder: `<b>An unzipped pack folder.</b> Use <b>Add Folders…</b>. A Java pack folder contains <code>pack.mcmeta</code>; a Bedrock pack folder contains <code>manifest.json</code>. A folder full of packs works too.`,
+    mcworld: `<span class="result-bad">That's a whole world, not a pack.</span> Packs can't be made from it. Bedrock worlds can be copied into the server's <code>worlds</code> folder, then chosen with <b>World name</b> in Settings.`,
+    jar: `<span class="result-bad">A .jar is usually a mod or a plugin.</span> Those don't work on a vanilla server, and this app doesn't install them. Look for a data pack version instead.`,
+  };
+  $$("#filetype button").forEach(b => b.onclick = () => {
+    $$("#filetype button").forEach(x => x.style.outline = "");
+    b.style.outline = "3px solid var(--grass)";
+    $("#filetype-answer").innerHTML = FILES[b.dataset.k];
+  });
+
+  /* ---- version helper ---- */
+  const yes = t => `<span class="result-good">✔</span> ${t}`, no = t => `<span class="result-bad">✘</span> ${t}`;
+  const VERS = {
+    "26":   ["Java 25", yes("Data packs"), yes("Resource pack for players, and “must accept”"), "The newest features. Vanilla Tweaks supports these versions."],
+    "1205": ["Java 21", yes("Data packs"), yes("Resource pack for players, and “must accept”"), "Very well supported by packs."],
+    "118":  ["Java 17", yes("Data packs"), yes("Resource pack for players, and “must accept”"), "Very well supported by packs."],
+    "117":  ["Java 16", yes("Data packs"), yes("Resource pack for players, and “must accept”"), "⚠️ Affected by the old-version security problem below."],
+    "113":  ["Java 8", yes("Data packs (they started in 1.13)"), yes("Resource pack for players") + "<br>" + no("The “must accept” switch (needs 1.17+)"), "⚠️ Affected by the security problem below."],
+    "17":   ["Java 8", no("No data packs (they started in 1.13)"), yes("Resource pack for players") + "<br>" + no("The “must accept” switch (needs 1.17+)"), "⚠️ Affected by the security problem below."],
+    "old":  [null],
+  };
+  $("#ver").onchange = e => {
+    const v = VERS[e.target.value], out = $("#ver-answer");
+    if (!v) return out.innerHTML = "";
+    if (!v[0]) return out.innerHTML = `<span class="result-bad">Not recommended.</span> Versions this old are very different and are not supported by this app's pack features.`;
+    out.innerHTML = `<table><tr><th>Java needed</th><td><b>${v[0]}</b> or newer. The app checks and tells you. A newer Java usually works too.</td></tr>
+      <tr><th>Data packs</th><td>${v[1]}</td></tr><tr><th>Resource pack</th><td>${v[2]}</td></tr><tr><th>Note</th><td>${v[3]}</td></tr></table>`;
+  };
+  updateXP();
+})();
+</script>
+</body>
+</html>

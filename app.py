@@ -22,6 +22,7 @@ from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "index.html")
 
 CSS = """
 .state-pill { border-radius: 999px; padding: 6px 16px; font-weight: 800; }
@@ -217,6 +218,15 @@ def fmt_duration(sec):
 
 def open_path(path):
     Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+
+
+def open_guide(win, section=None):
+    """Open the user guide in the web browser, at a section if given."""
+    uri = Gio.File.new_for_path(GUIDE).get_uri() + (f"#{section}" if section else "")
+    try:
+        Gio.AppInfo.launch_default_for_uri(uri, None)
+    except GLib.Error as e:
+        win.toast(f"Could not open the guide: {e.message}. It is in {GUIDE}")
 
 
 def confirm(parent, heading, body, ok_label, on_ok, destructive=False):
@@ -916,6 +926,9 @@ class PacksView(Gtk.Box):
         self.files_btn.connect("clicked", lambda *_: self._choose(False))
         self.folder_btn = Gtk.Button(child=Adw.ButtonContent(label="Add Folders…", icon_name="folder-open-symbolic"))
         self.folder_btn.connect("clicked", lambda *_: self._choose(True))
+        help_btn = Gtk.Button(icon_name="help-about-symbolic", tooltip_text="How packs work (opens the guide)")
+        help_btn.connect("clicked", lambda *_: open_guide(self.win, "packs-explained"))
+        bar.append(help_btn)
         bar.append(self.folder_btn)
         bar.append(self.files_btn)
         self.append(bar)
@@ -1342,11 +1355,13 @@ class MainWindow(Adw.ApplicationWindow):
         menu.append("Open Server Folder", "win.open-folder")
         menu.append("Remove Server from List…", "win.remove-server")
         menu.append("Force Kill Server", "win.kill-server")
+        menu.append("User Guide", "win.help")
         menu.append("About", "win.about")
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
         for name, cb in (("open-folder", lambda *_: self.ctrl and open_path(self.ctrl.directory)),
                          ("remove-server", lambda *_: self.remove_server()),
                          ("kill-server", lambda *_: self.kill_server()),
+                         ("help", lambda *_: open_guide(self)),
                          ("about", lambda *_: self.about())):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", cb)
@@ -1370,7 +1385,13 @@ class MainWindow(Adw.ApplicationWindow):
         eb.add_css_class("pill")
         eb.add_css_class("suggested-action")
         eb.connect("clicked", lambda *_: NewServerDialog(self).present(self))
-        empty.set_child(eb)
+        guide_btn = Gtk.Button(label="Read the User Guide", halign=Gtk.Align.CENTER)
+        guide_btn.add_css_class("flat")
+        guide_btn.connect("clicked", lambda *_: open_guide(self))
+        ebox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        ebox.append(eb)
+        ebox.append(guide_btn)
+        empty.set_child(ebox)
         self.outer.add_named(empty, "empty")
 
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1868,6 +1889,7 @@ class App(Adw.Application):
         prov.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.set_accels_for_action("win.help", ["F1"])
 
     def do_activate(self):
         if not self.win:
