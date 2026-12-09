@@ -44,6 +44,7 @@ DEFAULT_PORT = {"java": 25565, "bedrock": 19132}
 
 
 class State:
+    """The states a server can be in. The values are the words shown in the app's status pill."""
     STOPPED = "Stopped"
     STARTING = "Starting"
     RUNNING = "Running"
@@ -57,6 +58,7 @@ class State:
 def ui(fn, *args):
     """Run fn(*args) once on the GLib main loop (safe to call from threads)."""
     def _call():
+        """Runs once on the main loop; returning False removes the idle callback."""
         fn(*args)
         return False
     GLib.idle_add(_call)
@@ -65,6 +67,7 @@ def ui(fn, *args):
 def run_async(fn, on_done=None, on_error=None):
     """Run fn in a worker thread, report the result/exception on the main loop."""
     def worker():
+        """Runs in the worker thread and hands the result or the error back to the main loop."""
         try:
             res = fn()
         except Exception as e:  # noqa: BLE001 - reported to the UI
@@ -81,16 +84,23 @@ def run_async(fn, on_done=None, on_error=None):
 # --------------------------------------------------------------------------
 
 def _open(url, timeout=30):
+    """Open a URL with our User-Agent (some download servers refuse Python's default one)."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
     return urllib.request.urlopen(req, timeout=timeout)
 
 
 def fetch_json(url):
+    """Download and parse a JSON document."""
     with _open(url) as r:
         return json.load(r)
 
 
 def download(url, dest, progress=None, sha1=None):
+    """Download url to dest, calling progress(done, total) as it goes.
+
+    The file is written to dest + ".part" first and only renamed when complete (and, if sha1 is
+    given, when its SHA-1 checksum matches), so a broken download never replaces a good file.
+    """
     tmp = dest + ".part"
     h = hashlib.sha1()
     with _open(url, 60) as r, open(tmp, "wb") as f:
@@ -133,6 +143,7 @@ def bedrock_links():
 
 
 def bedrock_version_from_url(url):
+    """Read the version number from a Bedrock download link ("bedrock-server-1.21.0.3.zip")."""
     m = re.search(r"bedrock-server-([\d.]+)\.zip", url)
     return m.group(1) if m else "unknown"
 
@@ -151,6 +162,7 @@ def install_java(cfg, version_id, meta_url, progress, eula):
     cfg["java_major"] = meta.get("javaVersion", {}).get("majorVersion")
 
 
+# Bedrock settings files an update must not overwrite (the zip contains default copies).
 BEDROCK_PRESERVE = {"server.properties", "allowlist.json", "permissions.json", "whitelist.json"}
 
 
@@ -187,6 +199,7 @@ def install_bedrock(cfg, url, progress, update=False):
 
 
 def write_eula(directory):
+    """Write eula.txt with eula=true. Only called after the user ticked the EULA box."""
     with open(os.path.join(directory, "eula.txt"), "w") as f:
         f.write("# Accepted via Minecraft Server Manager (%s)\n" % EULA_URL)
         f.write("# %s\n" % datetime.now().strftime("%a %b %d %H:%M:%S %Y"))
@@ -281,6 +294,7 @@ def fmt_bytes(n):
 
 
 def eula_accepted(directory):
+    """True if eula.txt in this folder says eula=true."""
     try:
         with open(os.path.join(directory, "eula.txt")) as f:
             return any(l.strip().lower() == "eula=true" for l in f)
@@ -296,6 +310,11 @@ _java_cache = {}
 
 
 def java_major(exe):
+    """The major version of a Java executable (8, 17, 21, 25…), or None if it can't be run.
+
+    Old Javas report "1.8.0_…" (meaning 8); newer ones report "21.0.2". Results are cached
+    because running "java -version" takes a moment.
+    """
     if exe in _java_cache:
         return _java_cache[exe]
     major = None
@@ -337,6 +356,7 @@ def find_java(required=None, preferred=None):
 
 
 def clear_java_cache():
+    """Forget the cached Java versions (after installing a new Java)."""
     _java_cache.clear()
 
 
@@ -345,6 +365,11 @@ def clear_java_cache():
 # --------------------------------------------------------------------------
 
 def _junescape(s):
+    r"""Undo Java .properties escaping: \t, \n, \:, \= and \uXXXX.
+
+    Java writes non-ASCII characters (é, emoji) as \uXXXX, emoji as two of them (a surrogate
+    pair), so those pairs are joined back into one character at the end.
+    """
     out, i = [], 0
     while i < len(s):
         c = s[i]
@@ -371,6 +396,11 @@ def _junescape(s):
 
 
 def _jescape(v):
+    r"""Escape a value the way Java writes .properties files, so the server reads it back exactly.
+
+    Backslashes and the separators :=#! get a backslash, and anything outside plain ASCII becomes
+    \uXXXX (emoji become two of them).
+    """
     out = []
     for i, ch in enumerate(v):
         o = ord(ch)
@@ -397,14 +427,24 @@ class PropertiesFile:
     """Reads/writes server.properties, keeping comments and line order intact."""
 
     def __init__(self, path, java):
+        """path: the server.properties file. java: True for Java (escaped values), False for
+        Bedrock.
+        """
         self.path = path
         self.java = java
         self.load()
 
     def exists(self):
+        """True if the file exists yet (a Java server creates it on its first start)."""
         return os.path.isfile(self.path)
 
     def load(self):
+        """Read the file.
+
+        Fills in: lines (the raw lines, kept so comments and order survive saving), values (key
+        -> value), order (keys in file order), index (key -> line number) and desc (Bedrock only:
+        the comment lines under each key, used as help text in the Settings tab).
+        """
         self.lines, self.values, self.order, self.index, self.desc = [], {}, [], {}, {}
         self.mtime = None
         if not self.exists():
@@ -433,13 +473,21 @@ class PropertiesFile:
             last = k
 
     def changed_on_disk(self):
+        """True if something else (the server, an editor) changed the file since it was read."""
         cur = os.path.getmtime(self.path) if self.exists() else None
         return cur != self.mtime
 
     def get(self, key, default=None):
+        """The value of a setting, or default if it isn't in the file."""
         return self.values.get(key, default)
 
     def save(self, changes):
+        """Write the changed settings {key: value}, keeping every other line as it was.
+
+        A copy of the old file is kept as server.properties.bak, and the new file is written to a
+        temporary file first and then moved into place, so a crash can't leave a half-written
+        file.
+        """
         if self.exists():
             shutil.copy2(self.path, self.path + ".bak")
         for k, v in changes.items():
@@ -462,7 +510,13 @@ class PropertiesFile:
 # --------------------------------------------------------------------------
 
 class AppConfig:
+    """The app's own settings file (~/.config/mc-server-manager/servers.json).
+
+    data holds everything: "servers" (one dict per server, see new_server_cfg), "selected" (the
+    server shown), "templates" (message templates, see schedule.py) and a few UI preferences.
+    """
     def __init__(self):
+        """Load the settings file, or start empty if it doesn't exist or can't be read."""
         self.data = {"servers": [], "selected": None}
         try:
             with open(CONFIG_FILE) as f:
@@ -472,9 +526,11 @@ class AppConfig:
 
     @property
     def servers(self):
+        """The list of server settings dicts."""
         return self.data["servers"]
 
     def save(self):
+        """Write the settings file (to a temporary file first, then moved into place)."""
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = CONFIG_FILE + ".tmp"
         with open(tmp, "w") as f:
@@ -483,6 +539,12 @@ class AppConfig:
 
 
 def new_server_cfg(sid, name, kind, directory, mem_max=2048):
+    """The settings dict for a newly added server.
+
+    kind is "java" or "bedrock"; directory is the server folder. mem_min/mem_max are the Java
+    memory limits in MB, java_path an optional specific Java to use, and auto_restart restarts
+    the server after a crash. Other modules add their own keys (packs, schedule, backups) later.
+    """
     return {
         "id": sid, "name": name, "type": kind, "dir": directory, "version": "",
         "java_major": None, "mem_min": min(1024, mem_max), "mem_max": mem_max,
@@ -494,6 +556,7 @@ def new_server_cfg(sid, name, kind, directory, mem_max=2048):
 # Server process controller
 # --------------------------------------------------------------------------
 
+# The C library, used to call prctl() for the server process (see _child_setup).
 _libc = None
 try:
     _libc = ctypes.CDLL("libc.so.6", use_errno=True)
@@ -502,6 +565,7 @@ except OSError:
 
 
 def _child_setup():
+    """Runs in the server's process just before it starts (see the comment below)."""
     # If the manager dies unexpectedly, ask the server to shut down cleanly
     # (SIGTERM makes both servers save and exit) instead of leaving an
     # orphaned server nobody can control.
@@ -509,6 +573,7 @@ def _child_setup():
         _libc.prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
 
 
+# Patterns for the console lines that tell us what the server is doing.
 RE_JAVA_DONE = re.compile(r"\]: Done \(")
 RE_JAVA_JOIN = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) joined the game$")
 RE_JAVA_LEAVE = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) left the game$")
@@ -528,6 +593,9 @@ class ServerController:
     STOP_TIMEOUT = 120  # seconds before a stuck server is force-killed
 
     def __init__(self, cfg, save_cfg):
+        """cfg: this server's settings dict (from AppConfig). save_cfg: function that saves the app
+        settings.
+        """
         self.cfg = cfg
         self._save_cfg = save_cfg
         self.proc = None
@@ -554,52 +622,72 @@ class ServerController:
     # ---- basic info ------------------------------------------------------
     @property
     def is_java(self):
+        """True for a Java Edition server, False for Bedrock."""
         return self.cfg["type"] == "java"
 
     @property
     def directory(self):
+        """The server folder."""
         return self.cfg["dir"]
 
     @property
     def props(self):
+        """The server.properties file, read fresh each time (the server or the user may change it).
+        """
         return PropertiesFile(os.path.join(self.directory, "server.properties"), self.is_java)
 
     def port(self):
+        """The port players connect to (from server.properties, or the edition's default)."""
         p = self.props.get("server-port")
         return p or str(DEFAULT_PORT[self.cfg["type"]])
 
     def is_active(self):
+        """True while the server process is starting, running, stopping or restarting."""
         return self.state in State.ACTIVE
 
     def _refresh_max_players(self):
+        """Read max-players from server.properties (for the "2 / 10" players count)."""
         mp = self.props.get("max-players")
         if mp and mp.isdigit():
             self.max_players = int(mp)
 
     def required_java(self):
+        """The Java version this server's Minecraft version needs (from Mojang's version info)."""
         return self.cfg.get("java_major") or 21
 
     def java(self):
+        """(path, major version) of the Java to run this server with."""
         return find_java(self.required_java(), self.cfg.get("java_path") or None)
 
     # ---- listeners -------------------------------------------------------
     def connect(self, cb):
+        """Register cb(controller, what, data) to hear about changes.
+
+        what is one of: "state" (state changed), "log" (data = (text, tag), a console line),
+        "players" (the online list changed), "joined" (data = player name), "progress" (data =
+        (done, total, text) during downloads/backups) and "info" (settings like the version
+        changed). All are delivered on the GLib main loop.
+        """
         self._listeners.append(cb)
 
     def _emit(self, what, data=None):
+        """Tell every listener about a change (see connect)."""
         for cb in list(self._listeners):
             cb(self, what, data)
 
     def _set_state(self, st):
+        """Change the state and tell listeners (only if it actually changed)."""
         if st != self.state:
             self.state = st
             self._emit("state")
 
     def log(self, text, tag=None):
+        """Add a line to this server's console. tag colours it: "warn", "error", "cmd" or "sys"."""
         self.log_lines.append((text, tag))
         self._emit("log", (text, tag))
 
     def info(self, text):
+        """Add a message from the app itself to the console (shown in purple)."""
         self.log(f"[Manager] {text}", "sys")
 
     # ---- control ---------------------------------------------------------
@@ -623,6 +711,12 @@ class ServerController:
         return None
 
     def start(self, restarting=False):
+        """Start the server process. Returns False if it can't (the reason is logged).
+
+        restarting=True shows "Restarting" instead of "Starting" until the server is ready. The
+        process gets its own session so a Ctrl+C in a terminal doesn't reach it, and its output
+        is read line by line in a background thread (see _reader).
+        """
         if self.proc is not None or self.state == State.BUSY:
             return False
         err = self.check_ready()
@@ -674,6 +768,10 @@ class ServerController:
         return True
 
     def send(self, command, echo=True):
+        """Type a command into the server console (a leading "/" is removed).
+
+        echo=True also shows it in the app's console. Returns False if the server isn't running.
+        """
         command = command.strip()
         if not command:
             return False
@@ -693,6 +791,11 @@ class ServerController:
         return True
 
     def stop(self):
+        """Ask the server to save and stop (the "stop" command).
+
+        If it hasn't exited after STOP_TIMEOUT seconds it is killed. Stopping while an automatic
+        restart is waiting cancels that restart.
+        """
         if self.proc is None:
             if self.state == State.RESTARTING:  # cancel a pending auto-restart
                 self._set_state(State.STOPPED)
@@ -709,6 +812,7 @@ class ServerController:
         self._kill_timer = GLib.timeout_add_seconds(self.STOP_TIMEOUT, self._force_kill, proc)
 
     def _force_kill(self, proc):
+        """Kill a server that ignored "stop" for too long (timer callback)."""
         self._kill_timer = None
         if proc.poll() is None:
             self.info(f"Server did not stop within {self.STOP_TIMEOUT}s; killing it.")
@@ -716,6 +820,7 @@ class ServerController:
         return False
 
     def kill(self):
+        """Kill the server immediately, without saving. The last resort for a frozen server."""
         if self.proc and self.proc.poll() is None:
             self._user_stop = True
             self.info("Force-killing server process.")
@@ -774,12 +879,14 @@ class ServerController:
             self.info(f"Packs could not be set up: {e}")
 
     def _stop_pack_host(self):
+        """Stop the little web server that hands out the Java resource pack, if it runs."""
         if self._pack_host:
             self._pack_host.stop()
             self._pack_host = None
 
     # ---- process output --------------------------------------------------
     def _reader(self, proc):
+        """Background thread: pass each output line to the main loop, then report the exit."""
         try:
             for line in proc.stdout:
                 ui(self._on_line, line.rstrip("\r\n"))
@@ -789,6 +896,7 @@ class ServerController:
         ui(self._on_exit, proc, code)
 
     def _on_line(self, line):
+        """Handle one line of server output: colour it, show it, and look for events in it."""
         tag = None
         if "ERROR" in line or "Exception" in line or "FATAL" in line:
             tag = "error"
@@ -801,6 +909,7 @@ class ServerController:
             self._parse_bedrock(line)
 
     def _became_ready(self):
+        """The server says it has finished starting: mark it Running and ask for the player list."""
         if self._restart_pending or self._user_stop:
             return
         if self.state in (State.STARTING, State.RESTARTING):
@@ -809,16 +918,21 @@ class ServerController:
             self.send("list", echo=False)  # sync the player count with the server
 
     def _add_player(self, name):
+        """Add a name to the online list (if it isn't there yet)."""
         if name not in self.players:
             self.players.append(name)
             self._emit("players")
 
     def _remove_player(self, name):
+        """Remove a name from the online list."""
         if name in self.players:
             self.players.remove(name)
             self._emit("players")
 
     def _parse_java(self, line):
+        """Look for Java server events in a console line: ready, joins, leaves, player list,
+        stopping.
+        """
         if RE_JAVA_DONE.search(line):
             self._became_ready()
             return
@@ -841,6 +955,11 @@ class ServerController:
             self._set_state(State.STOPPING)
 
     def _parse_bedrock(self, line):
+        """Look for Bedrock server events in a console line.
+
+        Bedrock answers "list" with two lines: "There are N/M players online:" and then the
+        names, so after the first line we remember to read the next one as the names.
+        """
         if self._bedrock_list_names_next:
             self._bedrock_list_names_next = False
             if not line.startswith("["):
@@ -875,6 +994,12 @@ class ServerController:
                 self._set_state(State.STOPPING)
 
     def _on_exit(self, proc, code):
+        """The server process has ended (called on the main loop).
+
+        Decides what happens next: start again for a restart (running the restart's "between"
+        step, such as a backup, first), stay stopped, or, after a crash, restart automatically in
+        5 seconds unless it has crashed 3 times in 10 minutes.
+        """
         if proc is not self.proc:
             return
         if self._kill_timer:
@@ -909,6 +1034,7 @@ class ServerController:
             self._set_state(State.RESTARTING)
 
             def _again():
+                """Start again after a crash, unless the user pressed Stop in the meantime."""
                 if self.state == State.RESTARTING and self.proc is None:
                     if not self.start(restarting=True):
                         self._set_state(State.STOPPED)
@@ -925,6 +1051,7 @@ class ServerController:
         last = [0.0]
 
         def progress(done, total):
+            """Pass download/backup progress to the UI, at most twice a second."""
             now = time.time()
             if now - last[0] > 0.5 or done == total:
                 last[0] = now
@@ -932,6 +1059,7 @@ class ServerController:
                 ui(self._emit, "progress", (done, total, pct))
 
         def ok(res):
+            """The job finished: back to Stopped, save settings, and report."""
             self._set_state(State.STOPPED)
             self._save_cfg()
             self.info(f"{label}: done. {res or ''}".strip())
@@ -940,6 +1068,7 @@ class ServerController:
                 on_done(True, res)
 
         def fail(e):
+            """The job failed: back to Stopped and report why."""
             self._set_state(State.STOPPED)
             self.info(f"{label} failed: {e}")
             if on_done:
@@ -949,12 +1078,19 @@ class ServerController:
         return True
 
     def world_dir(self):
+        """The folder of the world the server uses (from level-name in server.properties)."""
         name = self.props.get("level-name") or ("world" if self.is_java else "Bedrock level")
         if self.is_java:
             return os.path.join(self.directory, name)
         return os.path.join(self.directory, "worlds", name)
 
     def update_software(self, progress, channel="release"):
+        """Download and install the newest official server software (runs in a worker thread).
+
+        Java: the newest release from Mojang's version list. Bedrock: the newest version of the
+        given channel ("release" or "preview"). Worlds and settings are kept. Returns a message
+        for the user.
+        """
         cfg = self.cfg
         if self.is_java:
             latest, rel = java_releases()

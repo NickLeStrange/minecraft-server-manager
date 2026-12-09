@@ -10,11 +10,13 @@ import os
 
 from gi.repository import Gio, GLib
 
+# The tray host's D-Bus name and path, and where our icon and its menu are published.
 WATCHER = "org.kde.StatusNotifierWatcher"
 WATCHER_PATH = "/StatusNotifierWatcher"
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
 
+# The D-Bus interface of a tray icon (StatusNotifierItem), as the tray host expects it.
 _ITEM_XML = """
 <node>
   <interface name="org.kde.StatusNotifierItem">
@@ -48,6 +50,7 @@ _ITEM_XML = """
 </node>
 """
 
+# The D-Bus interface for the icon's right-click menu (dbusmenu).
 _MENU_XML = """
 <node>
   <interface name="com.canonical.dbusmenu">
@@ -130,6 +133,9 @@ class TrayIcon:
     """
 
     def __init__(self, app_id, title, icon_name, on_activate, menu_items, on_lost=None):
+        """app_id: a short id for the desktop. title: the name shown. icon_name: an icon from the
+        icon theme. See the class text for the callbacks.
+        """
         self.app_id, self.title, self.icon_name = app_id, title, icon_name
         self.on_activate, self.menu_items, self.on_lost = on_activate, menu_items, on_lost
         self.tooltip = title
@@ -144,6 +150,9 @@ class TrayIcon:
 
     # ---- life cycle --------------------------------------------------------
     def start(self):
+        """Put the icon in the tray: publish our two D-Bus objects, take a unique bus name, and
+        register with the tray host (now, and again whenever the host restarts).
+        """
         if self.bus:
             return
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -161,6 +170,7 @@ class TrayIcon:
             self.bus, WATCHER, Gio.BusNameWatcherFlags.NONE, self._watcher_appeared, self._watcher_vanished)
 
     def stop(self):
+        """Take the icon out of the tray and release everything start() set up."""
         if not self.bus:
             return
         if self._watch_id:
@@ -174,11 +184,13 @@ class TrayIcon:
         self.bus = None
 
     def _watcher_appeared(self, bus, _name, _owner):
+        """The tray host is there (or came back): ask it to show our icon."""
         bus.call(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem",
                  GLib.Variant("(s)", (self.name,)), None, Gio.DBusCallFlags.NONE, 5000, None,
                  self._registered_cb)
 
     def _registered_cb(self, bus, res):
+        """The tray host answered our registration."""
         try:
             bus.call_finish(res)
             self._registered = True
@@ -186,6 +198,7 @@ class TrayIcon:
             self._registered = False
 
     def _watcher_vanished(self, _bus, _name):
+        """The tray host went away (extension turned off, shell restarted): tell the app."""
         was = self._registered
         self._registered = False
         if was and self.on_lost:
@@ -193,16 +206,19 @@ class TrayIcon:
 
     # ---- updates -----------------------------------------------------------
     def set_tooltip(self, text):
+        """Change the text shown when hovering over the icon."""
         if text != self.tooltip:
             self.tooltip = text
             self._emit(ITEM_PATH, "org.kde.StatusNotifierItem", "NewToolTip", None)
 
     def menu_changed(self):
+        """Tell the tray host the menu changed, so it asks for it again."""
         self._revision += 1
         self._emit(MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated",
                    GLib.Variant("(ui)", (self._revision, 0)))
 
     def _emit(self, path, iface, name, params):
+        """Send a D-Bus signal from one of our objects (ignored if we're not connected)."""
         if self.bus:
             try:
                 self.bus.emit_signal(None, path, iface, name, params)
@@ -211,6 +227,7 @@ class TrayIcon:
 
     # ---- StatusNotifierItem ------------------------------------------------
     def _item_prop(self, _bus, _sender, _path, _iface, prop):
+        """Answer the tray host's questions about the icon (D-Bus property reads)."""
         values = {
             "Category": GLib.Variant("s", "ApplicationStatus"),
             "Id": GLib.Variant("s", self.app_id),
@@ -232,12 +249,15 @@ class TrayIcon:
         return values.get(prop)
 
     def _item_call(self, _bus, _sender, _path, _iface, method, _params, invocation):
+        """The tray host calls Activate on a left click (and SecondaryActivate on a middle click).
+        """
         if method in ("Activate", "SecondaryActivate"):
             GLib.idle_add(lambda: (self.on_activate(), False)[1])
         invocation.return_value(None)
 
     # ---- dbusmenu ------------------------------------------------------------
     def _menu_prop(self, _bus, _sender, _path, _iface, prop):
+        """Properties of the menu itself (dbusmenu version 3, left-to-right)."""
         return {
             "Version": GLib.Variant("u", 3),
             "TextDirection": GLib.Variant("s", "ltr"),
@@ -255,12 +275,20 @@ class TrayIcon:
                 continue
             label, cb, enabled = entry
             self._actions[i] = cb
+            # A single "_" would mark a keyboard shortcut, so it is doubled to show as a plain
+            # underscore.
             out.append((i, {"label": GLib.Variant("s", label.replace("_", "__")),
                             "enabled": GLib.Variant("b", bool(enabled and cb)),
                             "visible": GLib.Variant("b", True)}))
         return out
 
     def _menu_call(self, _bus, _sender, _path, _iface, method, params, invocation):
+        """Answer the tray host's menu requests (the com.canonical.dbusmenu interface).
+
+        GetLayout returns the whole menu as one level of items under item 0. Event/EventGroup
+        arrive when an item is clicked. AboutToShow returns True so the host always fetches fresh
+        labels.
+        """
         if method == "GetLayout":
             items = self._items()
             children = [GLib.Variant("(ia{sv}av)", (i, props, [])) for i, props in items]
@@ -294,6 +322,7 @@ class TrayIcon:
             invocation.return_value(None)
 
     def _run(self, i):
+        """Run the callback of a clicked menu item on the main loop."""
         cb = self._actions.get(i)
         if cb:
             GLib.idle_add(lambda: (cb(), False)[1])

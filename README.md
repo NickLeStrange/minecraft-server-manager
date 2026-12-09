@@ -92,3 +92,23 @@ Servers go in `~/MinecraftServers/<name>` by default. The app's list of servers 
   safely first. If the app crashes, they get SIGTERM, so they save and exit.
 - Ports: Java uses 25565/TCP, Bedrock uses 19132/UDP. If ufw is enabled, open them
   with `sudo ufw allow 25565/tcp` or `sudo ufw allow 19132/udp`.
+
+## How the code is organized
+
+Every module, class and function has a docstring that explains what it does. Start with
+the docstring at the top of each file.
+
+| File | What it does |
+|---|---|
+| `app.py` | The window and its tabs (GTK 4 and libadwaita). Run this file to start the app. |
+| `core.py` | The servers themselves: downloading, starting and stopping, console output, players, `server.properties`. No widgets. |
+| `packs.py` | Data packs, resource packs and Bedrock add-ons. It also shares a resource pack with players over HTTP. |
+| `completion.py` | Auto-complete in the command box, for both Java and Bedrock. |
+| `schedule.py` | Timed messages, join messages, scheduled restarts and backups. No widgets. |
+| `schedule_ui.py` | The Schedule tab and its dialogs. |
+| `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
+| `docs/` | The user guide (`index.html`) and its screenshots. |
+
+Slow work, such as downloads, folder scans and backups, runs in background threads via
+`core.run_async`. Widgets are only changed on the GTK main thread, and `core.ui` schedules
+a call there.

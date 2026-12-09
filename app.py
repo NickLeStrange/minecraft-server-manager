@@ -1,6 +1,24 @@
 #!/usr/bin/env python3
 """Minecraft Server Manager — a GTK4/libadwaita app for running vanilla
-Minecraft Java and Bedrock dedicated servers on Ubuntu."""
+Minecraft Java and Bedrock dedicated servers on Ubuntu.
+
+This file is the user interface; start the app with `python3 app.py`.
+The other modules:
+
+  core.py         servers themselves: download, start/stop, console, players, settings file
+  packs.py        data packs, resource packs and Bedrock add-ons; shares resource packs over HTTP
+  completion.py   the command box's auto-complete (command trees for Java and Bedrock)
+  schedule.py     timed messages, join messages, scheduled restarts and backups (no widgets)
+  schedule_ui.py  the Schedule tab and its dialogs
+  tray.py         the system tray icon (StatusNotifierItem over D-Bus)
+
+Threads: slow work (downloads, scanning folders, backups) runs in background threads via
+core.run_async; widgets are only touched on the GTK main thread (core.ui schedules a call there).
+
+Layout of this file, top to bottom: the command picker data, small helpers, NewServerDialog,
+CommandBar (the command box), SettingsView, PacksView, the resource graphs (Graph, MemoryBar,
+ResourcePanel), MainWindow and App.
+"""
 
 import os
 import re
@@ -46,20 +64,36 @@ CSS = """
 
 
 class Arg:
+    """One argument of a command in the command picker (the drop-down above the command box).
+
+    kind is "text", "int", "player" (an entry with a player list button) or "choice" (a drop-down
+    of options). Optional arguments are left out of the built command when empty; width is the
+    entry's width in characters.
+    """
     def __init__(self, name, kind="text", required=True, options=None, width=12):
+        """Store the argument's description (see the class docstring)."""
         self.name, self.kind, self.required = name, kind, required
         self.options, self.width = options or [], width
 
 
 class Cmd:
+    """One entry of the command picker.
+
+    label is what the drop-down shows, base the command word ("say"; None for "Custom command…",
+    which leaves the box alone), args the Arg list, desc the help text under the picker and ed
+    the edition it works on: "java", "bedrock" or "both".
+    """
     def __init__(self, label, base, args=(), desc="", ed="both"):
+        """Store the command's description (see the class docstring)."""
         self.label, self.base, self.args, self.desc, self.ed = label, base, list(args), desc, ed
 
 
+# Values offered by the picker's drop-downs.
 GAMEMODES_J = ["survival", "creative", "adventure", "spectator"]
 GAMEMODES_B = ["survival", "creative", "adventure", "spectator"]
 DIFFICULTIES = ["peaceful", "easy", "normal", "hard"]
 
+# The command picker's entries. ed limits a command to one edition.
 COMMANDS = [
     Cmd("Custom command…", None, desc="Type any server command in the box below and press Send."),
     Cmd("say — broadcast a message", "say", [Arg("message", width=40)],
@@ -239,6 +273,9 @@ TEXT_KEYS = {"level-seed", "motd", "server-name", "level-name", "server-ip", "re
 
 
 def humanize(key):
+    """A readable title for a server.properties key: from LABELS, else "max-players" -> "Max
+    players".
+    """
     if key in LABELS:
         return LABELS[key]
     s = key.replace("-", " ").replace(".", " ").replace("_", " ")
@@ -246,6 +283,7 @@ def humanize(key):
 
 
 def fmt_duration(sec):
+    """Seconds as H:MM:SS, for the uptime."""
     sec = int(sec)
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
@@ -272,6 +310,7 @@ def launch_uri(uri, on_error=None):
         return
 
     def reaped(_pid, status):
+        """The opener exited: collect its exit status and report a failure."""
         p.returncode = status  # collected here, so Python doesn't try again later
         if status != 0 and on_error:
             on_error("no app is set up to open it")
@@ -279,6 +318,7 @@ def launch_uri(uri, on_error=None):
 
 
 def open_path(path):
+    """Open a local file or folder in the user's default app (usually the file manager)."""
     launch_uri(Gio.File.new_for_path(path).get_uri())
 
 
@@ -289,6 +329,11 @@ def open_guide(win, section=None):
 
 
 def confirm(parent, heading, body, ok_label, on_ok, destructive=False):
+    """Ask a yes/no question in a dialog and call on_ok() if the user agrees.
+
+    destructive=True makes the button red and Cancel the default, for actions that lose
+    something.
+    """
     d = Adw.AlertDialog.new(heading, body)
     d.add_response("cancel", "Cancel")
     d.add_response("ok", ok_label)
@@ -306,7 +351,15 @@ def confirm(parent, heading, body, ok_label, on_ok, destructive=False):
 
 
 class NewServerDialog(Adw.Dialog):
+    """The "Set up a new server" dialog.
+
+    The user picks Java or Bedrock, a name, a version and a folder. The version lists are fetched
+    from Mojang in the background when an edition is first chosen. "Download & Create" downloads
+    the official server into the folder (core.create_server) and adds it to the app; with "Use an
+    existing server folder" on, nothing is downloaded and the folder is just added.
+    """
     def __init__(self, win):
+        """Build the form. win: the main window, which receives the new server."""
         super().__init__(title="Set up a new server", content_width=580, content_height=700)
         self.win = win
         self._java = None        # (latest, [(id, url)])
@@ -391,6 +444,7 @@ class NewServerDialog(Adw.Dialog):
         self._on_edition()
 
     def _unique_name(self, base):
+        """base, or "base 2", "base 3"… if a server already has that name."""
         names = {s["name"] for s in self.win.cfg.servers}
         name, i = base, 2
         while name in names:
@@ -399,22 +453,28 @@ class NewServerDialog(Adw.Dialog):
 
     @property
     def edition(self):
+        """"java" or "bedrock", as chosen in the dialog."""
         return "java" if self.ed_row.get_selected() == 0 else "bedrock"
 
     def _slug(self):
+        """The name made safe for a folder name (letters, digits, - and _)."""
         s = re.sub(r"[^A-Za-z0-9_-]+", "-", self.name_row.get_text().strip()).strip("-")
         return s or "server"
 
     def _target_dir(self):
+        """The folder the server goes in: the chosen one, or one named after the server."""
         return self._custom_dir or os.path.join(core.DEFAULT_SERVERS_DIR, self._slug())
 
     def _update_dir(self):
+        """Show the target folder in the folder row."""
         self.dir_row.set_subtitle(self._target_dir())
 
     def _choose_dir(self, *_):
+        """Let the user pick the server's folder."""
         dlg = Gtk.FileDialog(title="Choose server folder")
 
         def done(d, res):
+            """The folder dialog closed: use the chosen folder (if any)."""
             try:
                 f = d.select_folder_finish(res)
             except GLib.Error:
@@ -424,16 +484,19 @@ class NewServerDialog(Adw.Dialog):
         dlg.select_folder(self.win, None, done)
 
     def _sync_sensitivity(self):
+        """Enable/disable rows to match the choices (an existing folder needs no version)."""
         existing = self.existing_row.get_active()
         self.ver_row.set_sensitive(not existing and not self._busy)
         self.java_group.set_visible(self.edition == "java")
         self.create_btn.set_label("Add Server" if existing else "Download & Create")
 
     def _set_versions(self, items):
+        """Replace the version drop-down's items and select the first."""
         self.ver_model.splice(0, self.ver_model.get_n_items(), items)
         self.ver_row.set_selected(0)
 
     def _on_edition(self):
+        """The edition changed: show its versions, fetching them the first time."""
         self._sync_sensitivity()
         self.status.set_text("")
         if self.edition == "java":
@@ -448,20 +511,24 @@ class NewServerDialog(Adw.Dialog):
             core.run_async(core.bedrock_links, self._got_bedrock, self._version_error)
 
     def _got_java(self, res):
+        """The Java version list arrived: (latest, [(version, url)])."""
         self._java = res
         if self.edition == "java":
             self._fill_java()
 
     def _got_bedrock(self, res):
+        """The Bedrock download links arrived: {"release": url, "preview": url}."""
         self._bedrock = res
         if self.edition == "bedrock":
             self._fill_bedrock()
 
     def _fill_java(self):
+        """Show the Java releases, newest first, marking the latest."""
         latest, rel = self._java
         self._set_versions([f"{v} (latest)" if v == latest else v for v, _ in rel])
 
     def _fill_bedrock(self):
+        """Show the Bedrock release and preview builds (the version is read from the link)."""
         items = []
         for ch in ("release", "preview"):
             if ch in self._bedrock:
@@ -470,14 +537,21 @@ class NewServerDialog(Adw.Dialog):
         self._set_versions(items)
 
     def _version_error(self, e):
+        """Fetching the versions failed (usually no internet): say so."""
         self._set_versions(["(could not load versions)"])
         self.status.set_text(f"Could not reach the Minecraft download servers: {e}")
 
     def _on_close_attempt(self, *_):
+        """The dialog can't close during a download; explain why."""
         if self._busy:
             self.win.toast("Please wait for the download to finish.")
 
     def _on_create(self, *_):
+        """Check the form, then add the existing folder or download and set up the server.
+
+        The download runs in the background with a progress bar; the dialog can't be closed
+        meanwhile.
+        """
         name = self.name_row.get_text().strip()
         kind = self.edition
         d = os.path.expanduser(self._target_dir())
@@ -530,12 +604,14 @@ class NewServerDialog(Adw.Dialog):
         self._sync_sensitivity()
 
         def ok(_):
+            """Setup finished: add the server to the app and close the dialog."""
             self._busy = False
             self.set_can_close(True)
             self.win.add_server(cfg)
             self.force_close()
 
         def fail(e):
+            """Setup failed: unlock the form and show the error."""
             self._busy = False
             self.set_can_close(True)
             self.create_btn.set_sensitive(True)
@@ -546,7 +622,9 @@ class NewServerDialog(Adw.Dialog):
         core.run_async(job, ok, fail)
 
     def _progress(self, done, total):
+        """Download progress callback (called from the download thread)."""
         def upd():
+            """Update the progress bar and text (on the GTK thread)."""
             if total:
                 self.progress.set_fraction(done / total)
                 self.status.set_text(f"Downloading… {done // 1048576} of {total // 1048576} MB")
@@ -565,6 +643,12 @@ class CommandBar(Gtk.Box):
     """Pick a command from a list, fill in its arguments, and send it."""
 
     def __init__(self, win):
+        """Build the command picker row and the command box row.
+
+        win: the main window (gives the selected server, its command list and toasts). history is
+        the list of sent commands for Up/Down; hist_pos is the position while browsing it (None =
+        not).
+        """
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                          margin_start=12, margin_end=12, margin_top=6, margin_bottom=12)
         self.win = win
@@ -611,12 +695,14 @@ class CommandBar(Gtk.Box):
         self.append(row2)
 
     def set_edition(self, ed):
+        """Show the picker commands for an edition ("java" or "bedrock")."""
         self.cmds = [c for c in COMMANDS if c.ed in ("both", ed)]
         self.model.splice(0, self.model.get_n_items(), [c.label for c in self.cmds])
         self.dd.set_selected(0)
         self._on_pick()
 
     def _on_pick(self):
+        """A command was picked: show its help text and argument fields and fill the box."""
         idx = self.dd.get_selected()
         if idx >= len(self.cmds):
             return
@@ -639,6 +725,7 @@ class CommandBar(Gtk.Box):
             self._rebuild()
 
     def _make_arg(self, a):
+        """Make the widget for one Arg. Returns (widget, function that gives its value)."""
         if a.kind == "choice":
             dd = Gtk.DropDown.new_from_strings(a.options)
             dd.set_tooltip_text(a.name)
@@ -658,6 +745,7 @@ class CommandBar(Gtk.Box):
         mb = Gtk.MenuButton(icon_name="avatar-default-symbolic", tooltip_text="Pick an online player")
 
         def build_popover(button):
+            """The player button's list: online players and the @a/@p/@r/@e targets."""
             pop = Gtk.Popover()
             lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
             lb.add_css_class("boxed-list")
@@ -682,6 +770,9 @@ class CommandBar(Gtk.Box):
         return box, lambda: e.get_text().strip()
 
     def _rebuild(self):
+        """Put the picked command and its argument values in the box; empty required ones show as
+        <name>.
+        """
         cmd = self.cmds[self.dd.get_selected()]
         if cmd.base is None:
             return
@@ -695,6 +786,11 @@ class CommandBar(Gtk.Box):
         self._set_text(" ".join(parts))
 
     def send(self):
+        """Send the command box's text to the server and remember it in the history.
+
+        "stop" goes through the controller's own stop (so the app knows it's stopping on
+        purpose). Unfilled <fields> from the picker are refused.
+        """
         text = self.entry.get_text().strip()
         ctrl = self.win.ctrl
         if not text or not ctrl:
@@ -715,6 +811,7 @@ class CommandBar(Gtk.Box):
         self._hide_suggestions()
 
     def _set_text(self, text):
+        """Set the box's text without opening suggestions, cursor at the end."""
         self._quiet = True
         self.entry.set_text(text)
         self.entry.set_position(-1)
@@ -723,6 +820,13 @@ class CommandBar(Gtk.Box):
 
     # ---- auto-complete ---------------------------------------------------
     def _build_suggestions(self):
+        """Create the auto-complete popover above the box.
+
+        _sugg is the list of (value, description) shown; _sugg_start is where in the text the
+        word being completed begins. _quiet stops our own text changes from triggering
+        suggestions. _navigated is True once the user has moved through the list with the arrow
+        keys (so Enter picks instead of sends).
+        """
         self._quiet = False
         self._pending = 0
         self._navigated = False
@@ -755,18 +859,29 @@ class CommandBar(Gtk.Box):
         self.pop.set_child(box)
 
     def _commands(self):
+        """The selected server's command tree (completion.Commands), or None.
+
+        The first time it may be built in the background; on_ready re-runs the suggestions when
+        it's done.
+        """
         ctrl = self.win.ctrl
         if not ctrl:
             return None
         return self.win.cmd_provider.get(ctrl, on_ready=self._on_changed)
 
     def _hide_suggestions(self):
+        """Close the suggestion list."""
         self._sugg = []
         self._navigated = False
         if self.pop.get_visible():
             self.pop.popdown()
 
     def _on_changed(self):
+        """The text changed: update the suggestions once the entry is done.
+
+        GTK sends "changed" before it moves the cursor past the new text, so the update waits for
+        idle.
+        """
         if self._quiet:
             return False
         self.hist_pos = None
@@ -775,11 +890,17 @@ class CommandBar(Gtk.Box):
         return False
 
     def _deferred_update(self):
+        """Idle callback: update the suggestions now that the cursor is in place."""
         self._pending = 0
         self._update_suggestions()
         return False
 
     def _update_suggestions(self):
+        """Show the completions for the word at the cursor.
+
+        Only when the box has focus, the cursor is at the end and the text isn't empty. Each item
+        shows its value and what it is; the usage of the command so far is shown at the bottom.
+        """
         cmds = self._commands()
         text = self.entry.get_text()
         root = self.entry.get_root()
@@ -832,6 +953,7 @@ class CommandBar(Gtk.Box):
             self.pop.popup()
 
     def _move(self, step):
+        """Move the highlight in the suggestion list up (-1) or down (+1)."""
         if not self._sugg:
             return
         row = self.sugg_list.get_selected_row()
@@ -851,6 +973,7 @@ class CommandBar(Gtk.Box):
                 adj.set_value(y + h - adj.get_page_size())
 
     def _accept(self, index=None):
+        """Put a suggestion (the highlighted one by default) into the box, followed by a space."""
         if index is None:
             row = self.sugg_list.get_selected_row()
             index = row.get_index() if row else 0
@@ -867,6 +990,12 @@ class CommandBar(Gtk.Box):
         self._update_suggestions()     # straight on to what comes next
 
     def _on_key(self, _ctl, keyval, _code, state):
+        """Keyboard handling for the command box.
+
+        Tab completes (or picks the only match), Up/Down move through suggestions or the history,
+        Enter picks a suggestion if one was navigated to, Escape closes the list. Returns True
+        when the key was used, so GTK doesn't also handle it.
+        """
         shown = self.pop.get_visible() and self._sugg
         if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not state & Gdk.ModifierType.CONTROL_MASK:
             if shown:
@@ -904,7 +1033,16 @@ class CommandBar(Gtk.Box):
 
 
 class SettingsView(Gtk.Box):
+    """The Settings tab: the server's server.properties as a searchable form, plus the app's own
+    options for the server ("Manager options", such as memory and auto-start).
+
+    Edits are collected in self.changes ({key: new value}) and only written when the user presses
+    Save (or Save & Restart). self.orig holds the values as loaded, so changing a value back
+    removes it from the changes. The form is rebuilt when the file changes on disk and nothing is
+    being edited (maybe_reload), since Java rewrites the file when it starts.
+    """
     def __init__(self, win):
+        """Build the search bar and Save/Revert buttons. win: the main window."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
         self.ctrl = None
@@ -931,15 +1069,20 @@ class SettingsView(Gtk.Box):
         self.page = None
 
     def has_changes(self):
+        """True if there are unsaved edits."""
         return bool(self.changes)
 
     def maybe_reload(self):
+        """Reload the form if the file changed on disk and nothing is being edited."""
         if self.ctrl and not self.changes:
             p = self.ctrl.props
             if self.props is None or p.mtime != self.props.mtime:
                 self.load(self.ctrl, force=True)
 
     def load(self, ctrl, force=False):
+        """Build the form for a server (None = empty). Does nothing if it's already shown, unless
+        force=True. Unsaved edits are dropped.
+        """
         if ctrl is self.ctrl and not force:
             return
         self.ctrl = ctrl
@@ -985,6 +1128,7 @@ class SettingsView(Gtk.Box):
 
     # -- manager-only options (stored in the app config) --
     def _build_manager_group(self):
+        """The "Manager options" group: the app's own per-server settings, saved at once."""
         ctrl = self.ctrl
         cfg = ctrl.cfg
         g = Adw.PreferencesGroup(title="Manager options",
@@ -1020,6 +1164,7 @@ class SettingsView(Gtk.Box):
             jp.set_show_apply_button(True)
 
             def apply_java(r):
+                """Save the Java path the user typed and check Java again."""
                 self._set_cfg("java_path", r.get_text().strip())
                 self.win.refresh_java_banner()
             jp.connect("apply", apply_java)
@@ -1041,12 +1186,19 @@ class SettingsView(Gtk.Box):
         self.page.add(g)
 
     def _set_cfg(self, key, val):
+        """Save one of the app's per-server settings."""
         if self.ctrl:
             self.ctrl.cfg[key] = val
             self.win.cfg.save()
 
     # -- property rows --
     def _make_row(self, key, val, ed):
+        """The form row for one server.properties key.
+
+        true/false values get a switch, known keys with a fixed set of values a drop-down
+        (ENUMS), numbers a spin button and everything else a text entry. The subtitle shows the
+        key and what it does (DESCS, or the comments in Bedrock's file).
+        """
         title = humanize(key)
         desc = DESCS.get(key) if ed == "java" else " ".join(self.props.desc.get(key, [])) or DESCS.get(key)
         sub = f"{key}" + (f" — {desc}" if desc else "")
@@ -1083,6 +1235,7 @@ class SettingsView(Gtk.Box):
         return row
 
     def _changed(self, key, val):
+        """A row was edited: record it (or forget it if it's back to the saved value)."""
         if self.orig.get(key) == val:
             self.changes.pop(key, None)
         else:
@@ -1090,6 +1243,7 @@ class SettingsView(Gtk.Box):
         self._update_buttons()
 
     def _update_buttons(self):
+        """Enable Save/Revert to match the edits; Save & Restart only while the server runs."""
         dirty = bool(self.changes)
         has_file = bool(self.ctrl and self.props and self.props.exists())
         self.save_btn.set_sensitive(dirty and has_file)
@@ -1100,6 +1254,7 @@ class SettingsView(Gtk.Box):
         self.win.set_settings_dirty(dirty)
 
     def _filter(self):
+        """Show only the rows matching the search text (and hide empty groups)."""
         q = self.search.get_text().strip().lower()
         groups = {}
         for k, row, g in self.rows:
@@ -1110,6 +1265,11 @@ class SettingsView(Gtk.Box):
             g.set_visible(vis)
 
     def save(self, restart):
+        """Write the edits to server.properties, optionally restarting the server to apply them.
+
+        If the server changed the file meanwhile it is read again first, so only our edits are
+        applied.
+        """
         if not self.changes or not self.ctrl:
             return
         if self.props.changed_on_disk():
@@ -1140,6 +1300,7 @@ class SettingsView(Gtk.Box):
 
 
 def fmt_size(n):
+    """A file size as "1.5 MB" or "12 KB"."""
     return f"{n / 1048576:.1f} MB" if n >= 1048576 else f"{max(1, n // 1024)} KB"
 
 
@@ -1147,6 +1308,7 @@ class PacksView(Gtk.Box):
     """Add, turn on/off and remove data packs, behavior packs and resource packs."""
 
     def __init__(self, win):
+        """Build the buttons bar and the drop target for pack files. win: the main window."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.win = win
         self.ctrl = None
@@ -1179,6 +1341,10 @@ class PacksView(Gtk.Box):
 
     # ---- building ----------------------------------------------------------
     def load(self, ctrl, force=False):
+        """Build the tab for a server (None = empty). Does nothing if it's already shown, unless
+        force=True. Java gets data packs and a resource pack; Bedrock behavior and resource
+        packs.
+        """
         if ctrl is self.ctrl and not force:
             return
         self.ctrl = ctrl
@@ -1206,25 +1372,32 @@ class PacksView(Gtk.Box):
         self._refresh_pending = True
 
         def do():
+            """Rebuild the tab (once, however many refreshes were asked for)."""
             self._refresh_pending = False
             self.load(self.ctrl, force=True)
             return False
         GLib.idle_add(do)
 
     def _sync_buttons(self):
+        """Disable the add buttons while packs are being added."""
         ok = bool(self.ctrl) and not self._busy
         self.files_btn.set_sensitive(ok)
         self.folder_btn.set_sensitive(ok)
 
     def _rel(self, path):
+        """A path relative to the server's folder, for showing."""
         return os.path.relpath(path, self.ctrl.directory)
 
     def _empty_row(self, text):
+        """A greyed-out row such as "No data packs yet"."""
         r = Adw.ActionRow(title=text)
         r.add_css_class("dim-label")
         return r
 
     def _pack_row(self, title, subtitle, on=None, on_toggle=None, on_remove=None):
+        """A row for one pack, with an on/off switch and a remove button when the callbacks are
+        given.
+        """
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         row.set_use_markup(False)
         row.set_subtitle_lines(2)
@@ -1243,6 +1416,7 @@ class PacksView(Gtk.Box):
         return row
 
     def _build_java(self):
+        """The Java sections: data packs (on/off/remove) and the resource pack sent to players."""
         c = self.ctrl
         pm = c.packs
 
@@ -1287,6 +1461,11 @@ class PacksView(Gtk.Box):
         self._build_java_sending()
 
     def _build_java_sending(self):
+        """The "How players download it" section for the Java resource pack.
+
+        Either this computer serves the file over HTTP (packs.PackHost, on rp_port) or the user
+        gives their own download link. Also whether players must accept the pack.
+        """
         c, cfg, pm = self.ctrl, self.ctrl.cfg, self.ctrl.packs
         self._ensure_port()
         host = cfg.get("rp_mode", "host") == "host"
@@ -1335,6 +1514,7 @@ class PacksView(Gtk.Box):
         self.page.add(g)
 
     def _build_bedrock(self):
+        """The Bedrock sections: behavior packs and resource packs in the active world."""
         pm = self.ctrl.packs
         for kind, title, desc in (
                 (packs.BEHAVIOR, "Behavior packs",
@@ -1367,11 +1547,13 @@ class PacksView(Gtk.Box):
             self.page.add(g)
 
     def _prop_switch(self, key, title, subtitle):
+        """A switch row bound to a true/false key in server.properties, saved at once."""
         c = self.ctrl
         val = (c.props.get(key) or "false").strip().lower() == "true"
         row = Adw.SwitchRow(title=title, subtitle=f"{subtitle} ({key} in server.properties)", active=val)
 
         def changed(r, *_):
+            """Save the switch's value to server.properties."""
             try:
                 c.props.save({key: "true" if r.get_active() else "false"})
             except OSError as e:
@@ -1384,11 +1566,13 @@ class PacksView(Gtk.Box):
 
     # ---- actions -----------------------------------------------------------
     def _set_cfg(self, key, val):
+        """Save one of the app's per-server settings."""
         if self.ctrl:
             self.ctrl.cfg[key] = val
             self.win.cfg.save()
 
     def _ensure_port(self):
+        """Give the server a resource pack sharing port that no other server uses."""
         cfg = self.ctrl.cfg
         if cfg.get("rp_port"):
             return
@@ -1399,6 +1583,7 @@ class PacksView(Gtk.Box):
         self._set_cfg("rp_port", port)
 
     def _guard(self):
+        """True if packs can be changed now; otherwise explain and redraw the tab."""
         if not self.ctrl:
             return False
         if self.ctrl.state == State.BUSY or self._busy:
@@ -1408,12 +1593,14 @@ class PacksView(Gtk.Box):
         return True
 
     def _applied_at_start(self, what="Saved"):
+        """Tell the user a change takes effect at the next start (or restart)."""
         if self.ctrl.is_active():
             self.win.toast(f"{what}. Restart the server to apply it.")
         else:
             self.win.toast(f"{what}. It applies when the server starts.")
 
     def _toggle_datapack(self, item, on):
+        """Turn a Java data pack on or off (by moving it in or out of the datapacks folder)."""
         if not self._guard():
             return
         try:
@@ -1424,6 +1611,7 @@ class PacksView(Gtk.Box):
         self._datapacks_changed(f"Data pack {item['name']} turned {'on' if on else 'off'}")
 
     def _datapacks_changed(self, msg):
+        """Log a data pack change and apply it: /reload if the server runs, else at start."""
         c = self.ctrl
         c.info(msg + ".")
         if c.state == State.RUNNING:
@@ -1436,10 +1624,12 @@ class PacksView(Gtk.Box):
         self.refresh()
 
     def _remove(self, name, do):
+        """Ask before removing a pack; do() removes it."""
         if self._guard():
             confirm(self.win, f"Remove {name}?", "The pack is moved to the trash.", "Remove", do, destructive=True)
 
     def _remove_datapack(self, item):
+        """Move a data pack to the trash and apply the change."""
         try:
             packs.remove_path(item["path"])
         except OSError as e:
@@ -1451,6 +1641,7 @@ class PacksView(Gtk.Box):
             self.refresh()
 
     def _set_active_rp(self, name):
+        """Choose the resource pack sent to Java players ("" = none)."""
         if not self.ctrl or (self.ctrl.cfg.get("rp_active") or "") == name:
             return
         self._set_cfg("rp_active", name)
@@ -1459,6 +1650,7 @@ class PacksView(Gtk.Box):
         self.refresh()
 
     def _remove_rp(self, item):
+        """Move a Java resource pack to the trash (and stop sending it if it was chosen)."""
         try:
             packs.remove_path(item["path"])
         except OSError as e:
@@ -1469,6 +1661,7 @@ class PacksView(Gtk.Box):
         self.refresh()
 
     def _bedrock_op(self, fn, msg):
+        """Run a change to the world's Bedrock pack lists, then report and redraw."""
         try:
             fn()
         except (OSError, packs.PackError) as e:
@@ -1480,16 +1673,19 @@ class PacksView(Gtk.Box):
         self.refresh()
 
     def _toggle_bedrock(self, item, on):
+        """Turn a Bedrock pack on or off in the active world."""
         if self._guard():
             self._bedrock_op(lambda: self.ctrl.packs.set_bedrock_enabled(item["uuid"], on),
                              f"{item['name']} turned {'on' if on else 'off'}")
 
     def _remove_bedrock(self, item):
+        """Remove a Bedrock pack from the world and move its files to the trash."""
         if self._guard():
             self._bedrock_op(lambda: self.ctrl.packs.remove_bedrock(item["uuid"]), f"{item['name']} removed")
 
     # ---- adding packs --------------------------------------------------------
     def _choose(self, folders):
+        """Open a file dialog to add pack files (folders=False) or pack folders (folders=True)."""
         dlg = Gtk.FileDialog(title="Add pack folders" if folders else "Add pack files")
         if not folders:
             f = Gtk.FileFilter(name="Packs (.zip, .mcpack, .mcaddon)")
@@ -1501,6 +1697,7 @@ class PacksView(Gtk.Box):
             dlg.set_default_filter(f)
 
         def done(d, res):
+            """The dialog closed: import what was chosen."""
             try:
                 files = d.select_multiple_folders_finish(res) if folders else d.open_multiple_finish(res)
             except GLib.Error:
@@ -1512,10 +1709,17 @@ class PacksView(Gtk.Box):
             dlg.open_multiple(self.win, None, done)
 
     def _on_drop(self, _target, value, _x, _y):
+        """Files were dropped on the tab: import them."""
         self.import_paths([f.get_path() for f in value.get_files() if f.get_path()])
         return True
 
     def import_paths(self, paths):
+        """Add pack files or folders to the server, in the background.
+
+        packs.PackManager.import_paths works out what each one is (data pack, resource pack,
+        behavior pack, .mcaddon with several) and copies it into place. Bedrock packs are then
+        added to the world's pack lists on the GTK thread (commit_bedrock).
+        """
         c = self.ctrl
         if not paths or not self._guard():
             return
@@ -1524,6 +1728,8 @@ class PacksView(Gtk.Box):
         self.win.toast("Adding packs…")
 
         def done(res):
+            """Importing finished: register Bedrock packs, report what was added and any problems.
+            """
             self._busy = False
             added, problems, records = res
             if records:
@@ -1555,6 +1761,7 @@ class PacksView(Gtk.Box):
             self.load(self.ctrl, force=True)
 
         def fail(e):
+            """Importing failed altogether: report it."""
             self._busy = False
             self._sync_buttons()
             c.info(f"Adding packs failed: {e}")
@@ -1572,6 +1779,7 @@ GiB = 1024 ** 3
 
 
 def _nice_ceiling(value, steps):
+    """The first of steps that is at least value (a round top for a graph's scale)."""
     for s in steps:
         if value <= s:
             return s
@@ -1579,12 +1787,14 @@ def _nice_ceiling(value, steps):
 
 
 def _rgba(rgb, alpha=1.0):
+    """A Gdk.RGBA from an (r, g, b) tuple of 0–1 floats and an alpha."""
     c = Gdk.RGBA()
     c.red, c.green, c.blue, c.alpha = rgb[0], rgb[1], rgb[2], alpha
     return c
 
 
 def _rect(x, y, w, h):
+    """A Graphene.Rect, with negative sizes clamped to 0."""
     return Graphene.Rect().init(x, y, max(w, 0), max(h, 0))
 
 
@@ -1592,6 +1802,9 @@ class Graph(Gtk.Widget):
     """A small graph that scrolls sideways: the newest sample is on the right."""
 
     def __init__(self, color, fmt, height=64):
+        """color: the line colour (r, g, b). fmt(value): text for the value labels. height in
+        pixels.
+        """
         super().__init__(height_request=height, hexpand=True)
         self.color, self.fmt = color, fmt
         self.points = []      # [(monotonic time, value)]
@@ -1599,10 +1812,21 @@ class Graph(Gtk.Widget):
         self.limit = None     # dashed line (Java maximum memory)
 
     def set_data(self, points, top, limit=None):
+        """Show new samples and redraw.
+
+        points: [(time.monotonic(), value)]; top: the value at the top of the graph; limit: draw
+        a dashed line at this value (Java's maximum memory), or None.
+        """
         self.points, self.top, self.limit = points, max(top, 1e-9), limit
         self.queue_draw()
 
     def do_snapshot(self, sn):
+        """Draw the graph with GTK's scene graph (Gsk paths, no cairo).
+
+        The last core.STATS_SECONDS seconds fill the width. A filled area under a line is drawn
+        for each run of samples; a gap of more than three sample intervals (server stopped)
+        breaks the line.
+        """
         w, h = self.get_width(), self.get_height()
         if w <= 0 or h <= 0:
             return
@@ -1613,6 +1837,7 @@ class Graph(Gtk.Widget):
             sn.append_color(_rgba(fgc, 0.12), _rect(0, round(h * frac), w, 1))
 
         def y(v):
+            """The pixel row for a value (0 at the bottom, top at the top)."""
             return h - 1 - min(v / self.top, 1.0) * (h - 4)
 
         now = time.monotonic()
@@ -1671,14 +1896,17 @@ class MemoryBar(Gtk.Widget):
     """The computer's memory: this server, everything else, free."""
 
     def __init__(self):
+        """An empty bar; set_values fills it."""
         super().__init__(height_request=12, hexpand=True)
         self.total = self.used = self.server = 0
 
     def set_values(self, total, used, server):
+        """total, used: the computer's memory in bytes; server: this server's part of used."""
         self.total, self.used, self.server = total, used, min(server, used)
         self.queue_draw()
 
     def do_snapshot(self, sn):
+        """Draw the bar: the server's memory in colour, the rest of used grey, free empty."""
         w, h = self.get_width(), self.get_height()
         if w <= 0 or h <= 0:
             return
@@ -1700,6 +1928,7 @@ class ResourcePanel(Gtk.ScrolledWindow):
     """CPU, memory and world size of the selected server, beside the console."""
 
     def __init__(self):
+        """Build the CPU, memory and world size sections."""
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=290, hexpand=False)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
                       margin_start=14, margin_end=14, margin_top=12, margin_bottom=12)
@@ -1734,6 +1963,8 @@ class ResourcePanel(Gtk.ScrolledWindow):
         self.set_child(box)
 
     def _section(self, parent, title, sub):
+        """Add a section (title, value label, subtitle). Returns (value label, subtitle label, box).
+        """
         sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         row = Gtk.Box(spacing=6)
         t = Gtk.Label(label=title, xalign=0, hexpand=True)
@@ -1752,6 +1983,10 @@ class ResourcePanel(Gtk.ScrolledWindow):
         return val, s, sec
 
     def update(self, ctrl):
+        """Show a server's statistics (ctrl.stats, sampled by ServerController.sample_stats).
+
+        When the server isn't running the values show "—" but the graphs keep their history.
+        """
         if ctrl is None:
             return
         stats = list(ctrl.stats)
@@ -1798,7 +2033,24 @@ class ResourcePanel(Gtk.ScrolledWindow):
 
 
 class MainWindow(Adw.ApplicationWindow):
+    """The app's window.
+
+    Top: the server drop-down, the tabs (Console, Players, Packs, Schedule, Settings) and the
+    menu. Below the header: the status card (state, name, players, uptime, Start/Restart/Stop).
+    Banners appear for a missing Java and a running restart countdown.
+
+    There is one core.ServerController per server (self.ctrls) and one console text buffer each
+    (self.buffers), so servers keep running and logging when another is selected. self.ctrl is
+    the selected one. Controllers report through _on_ctrl_event. A one-second timer (_tick)
+    updates the uptime, world size, resource graphs and tray; a 250 ms timer drives the
+    scheduler.
+    """
     def __init__(self, app):
+        """Load the app settings, create the controllers and build the window.
+
+        Message templates are created on first run; templates added in later app versions are
+        offered once ("templates_added" remembers which, so a deleted one stays deleted).
+        """
         super().__init__(application=app, title=APP_NAME, default_width=1150, default_height=780)
         self.cfg = core.AppConfig()
         if "templates" not in self.cfg.data:
@@ -1925,6 +2177,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._make_ctrl(s)
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
+        # The scheduler needs a finer tick for the 10-second chat countdown.
         GLib.timeout_add(250, self._schedule_tick)
         self.connect("map", lambda *_: self._apply_minimize_button())
         self.connect("realize", self._watch_minimized)
@@ -1935,6 +2188,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---- building blocks -------------------------------------------------
     def _build_status_card(self):
+        """The strip under the header: state, name and details, players, uptime, buttons."""
         card = Gtk.Box(spacing=18)
         card.add_css_class("status-card")
 
@@ -1983,6 +2237,7 @@ class MainWindow(Adw.ApplicationWindow):
         return card
 
     def _btn(self, label, icon, css, cb):
+        """A button with an icon and label, an optional style class and a click handler."""
         b = Gtk.Button(child=Adw.ButtonContent(label=label, icon_name=icon))
         if css:
             b.add_css_class(css)
@@ -1990,6 +2245,10 @@ class MainWindow(Adw.ApplicationWindow):
         return b
 
     def _build_console(self):
+        """The Console tab: the log view, the resources panel beside it and the command bar.
+
+        The auto-scroll and panel buttons float over the log's top right corner.
+        """
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         overlay = Gtk.Overlay()
         sw = Gtk.ScrolledWindow(vexpand=True)
@@ -2032,6 +2291,7 @@ class MainWindow(Adw.ApplicationWindow):
         return box
 
     def _build_players(self):
+        """The Players tab: the online players (with Op/Kick/Ban) and how to connect."""
         page = Adw.PreferencesPage()
         self.players_group = Adw.PreferencesGroup(title="Online players")
         refresh = Gtk.Button(child=Adw.ButtonContent(label="Refresh", icon_name="view-refresh-symbolic"))
@@ -2052,8 +2312,11 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---- server list -----------------------------------------------------
     def _make_ctrl(self, cfg):
+        """Create the controller and console buffer (with its colour tags) for a server's settings.
+        """
         c = core.ServerController(cfg, self.cfg.save)
         buf = Gtk.TextBuffer()
+        # Console colours: warnings, errors, commands typed in the app, and the app's own messages.
         buf.create_tag("warn", foreground="#e5a50a")
         buf.create_tag("error", foreground="#e01b24")
         buf.create_tag("cmd", foreground="#3584e4", weight=700)
@@ -2065,6 +2328,7 @@ class MainWindow(Adw.ApplicationWindow):
         return c
 
     def _reload_server_list(self, select=None):
+        """Refill the server drop-down and select a server (by id), or show the empty page."""
         ids = [s["id"] for s in self.cfg.servers]
         self._ids = ids
         self.server_model.splice(0, self.server_model.get_n_items(),
@@ -2088,6 +2352,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.server_dd.set_selected(idx)
 
     def _on_select(self):
+        """A server was selected: point every tab, the console and the status card at it."""
         idx = self.server_dd.get_selected()
         if not getattr(self, "_ids", None) or idx >= len(self._ids):
             return
@@ -2109,6 +2374,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.refresh_resources()
 
     def add_server(self, cfg):
+        """Add a newly set-up server to the settings and select it."""
         self.cfg.servers.append(cfg)
         self.cfg.save()
         c = self._make_ctrl(cfg)
@@ -2117,6 +2383,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.toast(f"“{cfg['name']}” is ready.")
 
     def remove_server(self):
+        """Remove the selected server from the app after asking (its files are kept)."""
         c = self.ctrl
         if not c:
             return
@@ -2124,6 +2391,7 @@ class MainWindow(Adw.ApplicationWindow):
             return self.toast("Stop the server first.")
 
         def do():
+            """The user agreed: forget the server."""
             self.cfg.servers[:] = [s for s in self.cfg.servers if s["id"] != c.cfg["id"]]
             self.cfg.save()
             self.ctrls.pop(c.cfg["id"], None)
@@ -2135,6 +2403,7 @@ class MainWindow(Adw.ApplicationWindow):
                 "Remove", do, destructive=True)
 
     def kill_server(self):
+        """Force kill the selected server's process after asking."""
         c = self.ctrl
         if c and c.proc:
             confirm(self, "Force kill the server?",
@@ -2143,6 +2412,7 @@ class MainWindow(Adw.ApplicationWindow):
                     "Force Kill", c.kill, destructive=True)
 
     def restart_server(self):
+        """Restart the selected server, asking first if players are online."""
         c = self.ctrl
         if not c:
             return
@@ -2155,6 +2425,13 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---- events ----------------------------------------------------------
     def _on_ctrl_event(self, ctrl, what, data):
+        """Handle a report from a server controller (called on the GTK thread).
+
+        what is one of: "log" (data = (text, tag): add a console line), "state", "players",
+        "progress" (a download), "info" (settings or version changed) or "joined" (data = player
+        name, for join messages). Log lines and joins are handled for every server; the rest only
+        matter for the selected one.
+        """
         sid = ctrl.cfg["id"]
         if what == "joined":
             self.scheduler.on_join(ctrl, data)
@@ -2193,11 +2470,13 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_java_banner()
 
     def _scroll_end(self):
+        """Scroll the console to the newest line (if auto-scroll is on), once per idle."""
         if not self.autoscroll.get_active() or self._scroll_pending:
             return
         self._scroll_pending = True
 
         def do():
+            """Scroll now that GTK has laid out the new text."""
             self._scroll_pending = False
             buf = self.console.get_buffer()
             self.console.scroll_to_mark(buf.get_mark("end"), 0, False, 0, 1)
@@ -2205,6 +2484,7 @@ class MainWindow(Adw.ApplicationWindow):
         GLib.idle_add(do)
 
     def _on_tab(self, *_):
+        """A tab was opened: reload the settings or packs in case files changed."""
         name = self.stack.get_visible_child_name()
         if name == "settings":
             self.settings.maybe_reload()
@@ -2212,6 +2492,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.packs_view.refresh()  # level-name or the folders may have changed
 
     def _tick(self):
+        """Runs every second: uptime, world size, CPU/memory samples, banners, Schedule tab, tray.
+
+        CPU and memory are sampled for every server, so switching servers shows a full graph.
+        """
         c = self.ctrl
         if c and c.started_at and c.state != State.STOPPED:
             self.uptime_lbl.set_text(fmt_duration(time.time() - c.started_at))
@@ -2233,10 +2517,12 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---- schedules -----------------------------------------------------------
     def _schedule_tick(self):
+        """Runs every 250 ms: let the scheduler send messages and run restart countdowns."""
         self.scheduler.tick(list(self.ctrls.values()))
         return True
 
     def _update_restart_banner(self):
+        """Show the time left while a restart countdown runs for the selected server."""
         left = self.scheduler.countdown_left(self.ctrl) if self.ctrl else None
         if left is None:
             self.restart_banner.set_revealed(False)
@@ -2246,6 +2532,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.restart_banner.set_revealed(True)
 
     def _cancel_restart(self):
+        """The banner's Cancel button: stop the countdown (players are told)."""
         if self.ctrl:
             self.scheduler.cancel(self.ctrl)
             self.restart_banner.set_revealed(False)
@@ -2261,7 +2548,9 @@ class MainWindow(Adw.ApplicationWindow):
             return
 
         def between(start):
+            """Called by ctrl.restart after the server stopped: back up, then start()."""
             def done(ok, res):
+                """The backup finished (or failed): start the server either way."""
                 if not ok:
                     ctrl.info("The backup didn't work, so the server is starting again without a new backup.")
                     self.toast(f"{ctrl.cfg['name']}: backup failed ({res}). The server started anyway.")
@@ -2273,6 +2562,7 @@ class MainWindow(Adw.ApplicationWindow):
         ctrl.restart(between=between)
 
     def open_backups(self):
+        """Open the selected server's backup folder (creating it if needed)."""
         if not self.ctrl:
             return
         d = schedule.backup_dir(self.ctrl.cfg)
@@ -2280,10 +2570,12 @@ class MainWindow(Adw.ApplicationWindow):
         open_path(d)
 
     def refresh_resources(self):
+        """Update the resources panel, if it's showing."""
         if self.ctrl and self.get_visible() and self._panel_shown:
             self.resources.update(self.ctrl)
 
     def _on_panel_toggled(self, btn):
+        """The panel button was toggled: remember it and show/hide the panel."""
         self.cfg.data["resources_panel"] = btn.get_active()
         self.cfg.save()
         self._update_panel_visibility()
@@ -2311,9 +2603,11 @@ class MainWindow(Adw.ApplicationWindow):
         world = c.world_dir()
 
         def scan():
+            """In the background: (does the world exist, its size in bytes)."""
             return os.path.isdir(world), core.folder_size(world)
 
         def done(res):
+            """Show the size (unless the user switched servers meanwhile)."""
             self._size_busy = False
             self._size_next = time.time() + (5 if c.is_active() else 30)
             if c is not self.ctrl:
@@ -2331,12 +2625,14 @@ class MainWindow(Adw.ApplicationWindow):
                 self.size_box.set_tooltip_text(world)
 
         def fail(_e):
+            """Measuring failed: try again later."""
             self._size_busy = False
             self._size_next = time.time() + 30
         core.run_async(scan, done, fail)
 
     # ---- refreshers ------------------------------------------------------
     def refresh_status(self):
+        """Update the status card and buttons for the selected server's state."""
         c = self.ctrl
         if not c:
             return
@@ -2368,6 +2664,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cmdbar.send_btn.set_sensitive(c.proc is not None)
 
     def refresh_players(self):
+        """Rebuild the Players tab: a row per online player and the connection help."""
         for r in self._player_rows:
             self.players_group.remove(r)
         self._player_rows = []
@@ -2410,6 +2707,7 @@ class MainWindow(Adw.ApplicationWindow):
             f"If the ufw firewall is enabled: sudo ufw allow {c.port()}/{proto.lower()}")
 
     def refresh_java_banner(self):
+        """Show the "Install Java" banner if a Java server needs a newer Java."""
         c = self.ctrl
         if not c or not c.is_java:
             self.banner.set_revealed(False)
@@ -2417,9 +2715,11 @@ class MainWindow(Adw.ApplicationWindow):
         req = c.required_java()
 
         def check():
+            """In the background: find Java, (path, major version)."""
             return c.java()
 
         def done(res):
+            """Show or hide the banner for the Java found."""
             exe, major = res
             if exe and major and major >= req:
                 self.banner.set_revealed(False)
@@ -2430,13 +2730,16 @@ class MainWindow(Adw.ApplicationWindow):
         core.run_async(check, done)
 
     def set_settings_dirty(self, dirty):
+        """The Settings tab reports whether it has unsaved edits."""
         self._settings_dirty = dirty
 
     def toast(self, text):
+        """Show a short message at the bottom of the window."""
         self.toasts.add_toast(Adw.Toast.new(text))
 
     # ---- actions ---------------------------------------------------------
     def install_java(self):
+        """Install the Java the server needs with apt (pkexec asks for the password)."""
         c = self.ctrl
         if not c:
             return
@@ -2445,6 +2748,7 @@ class MainWindow(Adw.ApplicationWindow):
         c.info(f"Installing {pkg} (you will be asked for your password)…")
 
         def job():
+            """In the background: run apt and copy its output to the console."""
             p = subprocess.Popen(["pkexec", "env", "DEBIAN_FRONTEND=noninteractive",
                                   "apt-get", "install", "-y", pkg],
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -2453,6 +2757,7 @@ class MainWindow(Adw.ApplicationWindow):
             return p.wait()
 
         def done(code):
+            """apt finished: report and check Java again."""
             self.banner.set_button_label("Install Java…")
             core.clear_java_cache()
             if code == 0:
@@ -2464,12 +2769,14 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_java_banner()
 
         def fail(e):
+            """The installer couldn't be run: tell the user the command."""
             self.banner.set_button_label("Install Java…")
             c.info(f"Could not run the installer: {e}. Run: sudo apt install {pkg}")
         self.stack.set_visible_child_name("console")
         core.run_async(job, done, fail)
 
     def update_server(self):
+        """Download the newest official server over the stopped one, after asking."""
         c = self.ctrl
         if not c:
             return
@@ -2484,6 +2791,7 @@ class MainWindow(Adw.ApplicationWindow):
                                    lambda ok, r: self.toast(str(r) if ok else f"Update failed: {r}")))
 
     def backup_world(self):
+        """Back up the stopped server's world and settings now (Settings tab button)."""
         c = self.ctrl
         if not c:
             return
@@ -2495,6 +2803,7 @@ class MainWindow(Adw.ApplicationWindow):
                    lambda ok, r: self.toast("Backup saved and checked." if ok else f"Backup failed: {r}"))
 
     def about(self):
+        """Show the About dialog."""
         d = Adw.AboutDialog(application_name=APP_NAME, version="1.0",
                             application_icon="applications-games",
                             comments="Set up and manage vanilla Minecraft Java and Bedrock servers.\n"
@@ -2508,6 +2817,7 @@ class MainWindow(Adw.ApplicationWindow):
         return bool(self.tray and self.tray._registered)
 
     def _on_tray_toggled(self, action, value):
+        """The "Run in Background" menu item: turn tray mode on (if there's a tray) or off."""
         if value.get_boolean():
             if not tray.tray_available():
                 d = Adw.AlertDialog.new(
@@ -2526,6 +2836,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg.save()
 
     def _enable_tray(self):
+        """Show the tray icon; closing/minimizing then hides the window instead."""
         if not self.tray:
             self.tray = tray.TrayIcon(APP_ID, APP_NAME, "applications-games", self.toggle_window,
                                       self._tray_menu, on_lost=self._tray_lost)
@@ -2535,6 +2846,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._apply_minimize_button()
 
     def _disable_tray(self):
+        """Remove the tray icon and make sure the window is visible."""
         if self.tray:
             self.tray.stop()
             self.tray = None
@@ -2544,6 +2856,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.show_window()
 
     def _tray_lost(self):
+        """The tray disappeared: bring the window back so the app isn't unreachable."""
         # The tray went away (e.g. the extension was turned off): never leave the window unreachable.
         if not self.get_visible():
             self.show_window()
@@ -2553,6 +2866,7 @@ class MainWindow(Adw.ApplicationWindow):
         target = "win.to-tray" if self.tray else "window.minimize"
 
         def walk(w):
+            """Find the minimize buttons in the widget tree and re-point them."""
             if isinstance(w, Gtk.Button) and w.get_action_name() in ("window.minimize", "win.to-tray"):
                 w.set_action_name(target)
             c = w.get_first_child()
@@ -2563,16 +2877,19 @@ class MainWindow(Adw.ApplicationWindow):
         return False
 
     def _watch_minimized(self, *_):
+        """Once the window exists, watch its minimized state (X11 only reports it)."""
         # X11 desktops report minimizing from outside the app (Wayland doesn't tell apps).
         surface = self.get_surface()
         if isinstance(surface, Gdk.Toplevel):
             surface.connect("notify::state", self._on_surface_state)
 
     def _on_surface_state(self, surface, _pspec):
+        """The window was minimized from outside the app: hide it to the tray."""
         if surface.get_state() & Gdk.ToplevelState.MINIMIZED and self._tray_ready() and self.get_visible():
             self.hide_to_tray()
 
     def hide_to_tray(self):
+        """Hide the window; the first time, a notification says the app is still running."""
         self.set_visible(False)
         if self.tray:
             self.tray.menu_changed()
@@ -2583,6 +2900,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.get_application().send_notification("tray", n)
 
     def show_window(self):
+        """Show the window again from the tray."""
         self.set_visible(True)
         self.present()
         self._apply_minimize_button()
@@ -2590,12 +2908,17 @@ class MainWindow(Adw.ApplicationWindow):
             self.tray.menu_changed()
 
     def toggle_window(self):
+        """The tray icon was clicked: hide the window if it's in front, else show it."""
         if self.get_visible() and self.is_active():
             self.hide_to_tray()
         else:
             self.show_window()
 
     def _tray_menu(self):
+        """The tray icon's menu: (label, callback, enabled) items, None for a separator.
+
+        Show/Hide, one line per server with its state, and Quit.
+        """
         items = [("Hide Window" if self.get_visible() else "Show Window", self.toggle_window, True), None]
         for c in self.ctrls.values():
             line = f"{c.cfg['name']}: {c.state}"
@@ -2608,6 +2931,7 @@ class MainWindow(Adw.ApplicationWindow):
         return items
 
     def _update_tray(self):
+        """Update the tray tooltip and menu when the servers' states or players change."""
         if not self.tray:
             return
         running = [c for c in self.ctrls.values() if c.is_active()]
@@ -2622,6 +2946,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     # ---- quitting --------------------------------------------------------
     def _on_close_request(self, *_):
+        """The window is closing: hide to the tray if tray mode is on, otherwise quit (after asking
+        to stop running servers). Returns True to keep the window open.
+        """
         if self._quitting:
             return False
         if self._tray_ready():
@@ -2653,6 +2980,7 @@ class MainWindow(Adw.ApplicationWindow):
         return True
 
     def _stop_all_and_quit(self, running):
+        """Stop the running servers safely and close the window when they have all exited."""
         self._quitting = True
         for c in running:
             c._restart_pending = False
@@ -2661,6 +2989,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_sensitive(False)
 
         def check():
+            """Polled every 300 ms: close once every server has exited."""
             if all(c.proc is None for c in running):
                 self.close()
                 return False
@@ -2669,11 +2998,14 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 class App(Adw.Application):
+    """The GTK application: one window, styles and keyboard shortcuts."""
     def __init__(self):
+        """Register the application (a second launch just shows the existing window)."""
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.win = None
 
     def do_startup(self):
+        """Load the app's CSS and set up F1 for the user guide."""
         Adw.Application.do_startup(self)
         prov = Gtk.CssProvider()
         prov.load_from_string(CSS)
@@ -2682,12 +3014,14 @@ class App(Adw.Application):
         self.set_accels_for_action("win.help", ["F1"])
 
     def do_activate(self):
+        """Create the window the first time, and bring it to the front."""
         if not self.win:
             self.win = MainWindow(self)
         self.win.present()
 
 
 def main():
+    """Run the app; returns its exit code."""
     GLib.set_application_name(APP_NAME)
     return App().run(sys.argv)
 

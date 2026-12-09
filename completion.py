@@ -29,10 +29,13 @@ WIDTH = {"minecraft:block_pos": 3, "minecraft:vec3": 3, "minecraft:vec2": 2, "mi
          "minecraft:column_pos": 2, "mcsm:pos": 3, "mcsm:pos2": 2}
 REST = {"minecraft:message", "minecraft:component", "mcsm:text"}
 
+# Target selectors: @a all players, @p nearest, @r random, @s yourself, @e all entities, @n nearest
+# entity.
 SELECTORS_PLAYERS = ["@a", "@p", "@r", "@s"]
 SELECTORS_ALL = ["@a", "@e", "@p", "@r", "@s", "@n"]
 COLORS = ["black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
           "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white", "reset"]
+# Java argument types ("parsers") with a small fixed set of values.
 FIXED = {
     "brigadier:bool": ["true", "false"],
     "minecraft:gamemode": ["survival", "creative", "adventure", "spectator"],
@@ -60,6 +63,9 @@ def _label(key):
 
 
 def _short(name):
+    """Drop the "minecraft:" namespace (both forms work in commands; the short one is easier to
+    read).
+    """
     return name[10:] if name.startswith("minecraft:") else name
 
 
@@ -95,6 +101,7 @@ def tokenize(text):
     return words
 
 
+# Patterns for deciding whether a typed word fits a number or coordinate argument.
 NUM = re.compile(r"^-?\d+(\.\d+)?$|^-?\.\d+$")
 INT = re.compile(r"^-?\d+$")
 COORD = re.compile(r"^[~^]?(-?\d*\.?\d*)$")
@@ -127,6 +134,11 @@ class Commands:
     """A command tree, the name lists its arguments draw from, and the completion logic."""
 
     def __init__(self, tree, lists, exact):
+        """tree: the command tree in the format of Java's commands.json (nodes with "type",
+        "children", "executable", "parser", "properties", "redirect"). lists: name lists for
+        argument values (items, blocks, effects…). exact: True if the tree came from the server
+        itself.
+        """
         self.tree = tree
         self.lists = lists
         self.exact = exact          # True when it came from the server itself
@@ -134,6 +146,7 @@ class Commands:
 
     # ---- walking the tree --------------------------------------------------
     def _resolve(self, path):
+        """The node at a path of child names from the root (used for "redirect")."""
         node = self.tree
         for p in path:
             node = node.get("children", {}).get(p)
@@ -142,6 +155,12 @@ class Commands:
         return node
 
     def _children(self, node):
+        """What can follow this node.
+
+        A "redirect" node continues like the node it points at (e.g. "execute as @a" goes back to
+        the "execute" options). A node with no children that can't run on its own, like "execute
+        … run", is followed by a whole new command, so its children are the root's.
+        """
         if "redirect" in node:
             return self._resolve(node["redirect"]).get("children", {})
         if not node.get("children") and not node.get("executable") and node is not self.tree:
@@ -178,6 +197,12 @@ class Commands:
 
     # ---- values for an argument -------------------------------------------
     def values(self, name, node, players):
+        """Example values for an argument, for the suggestion list.
+
+        name is the argument's name in the tree, node its tree node, players the online players.
+        Player arguments get online names plus @ selectors; others get the matching list (items,
+        blocks, effects…) or fixed choices. Free text and numbers get nothing.
+        """
         p = node.get("parser", "")
         props = node.get("properties", {})
         if p in ("minecraft:entity", "minecraft:score_holder", "minecraft:game_profile", "mcsm:target"):
@@ -218,6 +243,8 @@ class Commands:
         found, seen = [], set()
 
         def add(v, kind):
+            """Add a suggestion once. kind is "literal" for a command word, else the argument name.
+            """
             if v not in seen:
                 seen.add(v)
                 found.append((v, kind))
@@ -262,6 +289,11 @@ class Commands:
         return (head + " " + self._describe(node, depth=4)).strip()
 
     def _describe(self, node, depth):
+        """Describe what can follow node, up to depth words deep, for the usage line.
+
+        One possibility is written out and followed further; several are shown as (a | b | <c>),
+        and optional parts (when the command could already be run here) are put in [ ].
+        """
         kids = self._children(node)
         if not kids or depth == 0:
             return ""
@@ -285,6 +317,7 @@ class Commands:
 # --------------------------------------------------------------------------
 
 def _strip(node):
+    """Keep only the parts of a commands.json node we use (makes the cache much smaller)."""
     out = {k: v for k, v in node.items() if k in ("type", "executable", "parser", "properties", "redirect")}
     if node.get("children"):
         out["children"] = {k: _strip(c) for k, c in node["children"].items()}
@@ -292,11 +325,13 @@ def _strip(node):
 
 
 def _jar_key(jar):
+    """Size and date of the server jar, so the cache is redone when the jar changes."""
     st = os.stat(jar)
     return f"{st.st_size}-{int(st.st_mtime)}"
 
 
 def java_cache_path(version, jar):
+    """The cache file for this Java version and jar."""
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", version or "unknown")
     return os.path.join(CACHE_DIR, f"java-{safe}-{_jar_key(jar)}.json")
 
@@ -360,6 +395,7 @@ def generate_java(jar, version, java):
 
 
 def load_java_cache(version, jar):
+    """The cached Commands for this Java version, or None if it hasn't been exported yet."""
     try:
         with open(java_cache_path(version, jar)) as f:
             data = json.load(f)
@@ -532,6 +568,7 @@ whitelist list|on|off|reload
 xp <amount:int> [player:target]
 """
 
+# Name lists used by the Bedrock grammar's argument types.
 BEDROCK_LISTS = {
     "gamemode": ["survival", "creative", "adventure", "spectator", "default"],
     "difficulty": ["peaceful", "easy", "normal", "hard"],
@@ -563,6 +600,7 @@ BEDROCK_LISTS = {
              "slot.enderchest", "slot.saddle", "slot.armor", "slot.chest", "slot.equippable"],
 }
 
+# Grammar type -> (parser, properties) of the tree node it becomes.
 TYPE_PARSER = {"target": ("mcsm:target", None), "int": ("brigadier:integer", None),
                "float": ("brigadier:float", None), "bool": ("brigadier:bool", None),
                "string": ("brigadier:string", {"type": "word"}), "text": ("mcsm:text", None),
@@ -570,6 +608,7 @@ TYPE_PARSER = {"target": ("mcsm:target", None), "int": ("brigadier:integer", Non
 
 
 def _arg_node(type_):
+    """A tree node for an argument of the given grammar type (see the grammar notes above)."""
     if type_ in TYPE_PARSER:
         p, props = TYPE_PARSER[type_]
         node = {"type": "argument", "parser": p}
@@ -582,9 +621,16 @@ def _arg_node(type_):
 
 
 def build_tree(grammar):
+    """Turn a grammar text (one usage per line) into a command tree like Java's commands.json."""
     root = {"type": "root", "children": {}}
 
     def add(node, parts):
+        """Add the rest of a usage line (parts) below node.
+
+        Optional arguments ([...]) make the node before them executable, since the command can
+        end there. An argument name used again with a different type (like "destination" as a
+        player or as coordinates) is stored as "name#2", so both stay possible.
+        """
         if not parts:
             node["executable"] = True
             return
@@ -614,6 +660,7 @@ def build_tree(grammar):
             add(root, line.split())
 
     def clean(n):
+        """Remove the temporary type markers used while building."""
         n.pop("_t", None)
         for c in n.get("children", {}).values():
             clean(c)
@@ -653,6 +700,7 @@ _bedrock_cache = {}
 
 
 def bedrock_commands(server_dir):
+    """The Commands for a Bedrock server (built once per server folder and kept)."""
     key = server_dir
     if key not in _bedrock_cache:
         items, blocks, entities = _bedrock_names(server_dir)
@@ -662,6 +710,8 @@ def bedrock_commands(server_dir):
 
 
 def fallback_java(grammar):
+    """Commands for a Java server whose own list isn't available (yet), from the app's command list.
+    """
     return Commands(build_tree(grammar), dict(BEDROCK_LISTS, dimension=FIXED["minecraft:dimension"],
                                               gamemode=FIXED["minecraft:gamemode"]), exact=False)
 
@@ -674,11 +724,18 @@ class Provider:
     """Hands out Commands for servers, exporting Java command trees in the background."""
 
     def __init__(self, java_fallback_grammar):
+        """java_fallback_grammar: the grammar text used for Java servers until their own list is
+        ready.
+        """
         self._fallback = fallback_java(java_fallback_grammar)
         self._java = {}       # cache file -> Commands
         self._running = set()
 
     def get(self, ctrl, on_ready=None):
+        """The Commands for a server. Never waits: for a Java server whose list hasn't been exported
+        yet, the export is started in a background thread, the fallback is returned for now, and
+        on_ready() is called when the exact list is ready.
+        """
         cfg = ctrl.cfg
         if cfg["type"] == "bedrock":
             return bedrock_commands(cfg["dir"])
@@ -698,9 +755,11 @@ class Provider:
                 self._running.add(key)
 
                 def work():
+                    """Background thread: run the server's data generator."""
                     ok = generate_java(jar, cfg.get("version"), java)
 
                     def done():
+                        """Back on the main loop: remember the outcome and tell the caller."""
                         self._running.discard(key)
                         if not ok:
                             self._java[key] = self._fallback   # don't keep retrying this session

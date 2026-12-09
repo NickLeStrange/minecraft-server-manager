@@ -36,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gi.repository import Gio, GLib
 
+# The kinds of pack, as stored in the settings and shown in the app.
 DATAPACK, RESOURCE, BEHAVIOR = "datapack", "resource", "behavior"
 KIND_LABEL = {DATAPACK: "data pack", RESOURCE: "resource pack", BEHAVIOR: "behavior pack"}
 ARCHIVE_EXT = (".zip", ".mcpack", ".mcaddon")
@@ -45,6 +46,7 @@ WORLD_PACK_FILES = ((BEHAVIOR, "world_behavior_packs.json"), (RESOURCE, "world_r
 
 
 class PackError(Exception):
+    """A problem with a pack the user should be told about (the message is shown as is)."""
     pass
 
 
@@ -63,6 +65,7 @@ def lan_ip():
 
 
 def file_sha1(path):
+    """The SHA-1 checksum of a file as hex. Java servers send it with the resource pack link."""
     h = hashlib.sha1()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 16), b""):
@@ -71,6 +74,7 @@ def file_sha1(path):
 
 
 def _clean_text(s):
+    """Remove Minecraft § formatting codes (like §a for green) from text."""
     return re.sub(r"§.", "", str(s)).strip()
 
 
@@ -98,6 +102,8 @@ def _loads(data):
 
 
 def safe_name(s, default="pack"):
+    """Make a string safe to use as a file or folder name (no slashes or other special characters).
+    """
     s = re.sub(r'[\x00-\x1f/\\:*?"<>|]+', "_", _clean_text(s)).strip(" .")
     return s[:80] or default
 
@@ -116,11 +122,13 @@ def remove_path(path):
 
 
 def _inside(path, folder):
+    """True if path is the folder itself or somewhere inside it (after following links)."""
     p, f = os.path.realpath(path), os.path.realpath(folder)
     return p == f or p.startswith(f + os.sep)
 
 
 def _version_list(v):
+    """A pack version as [major, minor, patch] from "1.2.3" or [1, 2, 3]. Missing parts become 0."""
     if isinstance(v, str):
         nums = re.findall(r"\d+", re.split(r"[-+]", v, maxsplit=1)[0])
     elif isinstance(v, list):
@@ -132,6 +140,9 @@ def _version_list(v):
 
 
 def _java_desc(path):
+    """The description from a Java pack's pack.mcmeta (folder or zip), as plain text. "" if
+    unreadable.
+    """
     try:
         if os.path.isdir(path):
             with open(os.path.join(path, "pack.mcmeta"), "rb") as f:
@@ -152,21 +163,27 @@ class _DirSource:
     """A pack that is a folder on disk."""
 
     def __init__(self, path):
+        """path: the pack folder. label is the name shown to the user; origin is where it came from.
+        """
         self.path = os.path.normpath(path)
         self.label = os.path.basename(self.path)
         self.origin = self.path
 
     def exists(self, rel):
+        """True if the pack contains this file or folder (rel uses / separators)."""
         return os.path.exists(os.path.join(self.path, rel))
 
     def read(self, rel):
+        """The bytes of a file inside the pack."""
         with open(os.path.join(self.path, rel), "rb") as f:
             return f.read()
 
     def copy_dir(self, dest):
+        """Copy the pack to a new folder dest."""
         shutil.copytree(self.path, dest)
 
     def write_zip(self, dest):
+        """Pack the folder into a zip file at dest (files sorted, so the zip is always the same)."""
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
             for base, dirs, files in os.walk(self.path):
                 dirs.sort()
@@ -179,22 +196,31 @@ class _ZipSource:
     """A pack inside an archive, rooted at `root` ('' = the archive's top)."""
 
     def __init__(self, zpath, z, root, label):
+        """zpath: the archive file. z: the open ZipFile. root: the pack's folder inside it, ending
+        in "/".
+        """
         self.zpath, self.z, self.root, self.label = zpath, z, root, label
         self.origin = zpath
         self.names = [n for n in z.namelist() if n.startswith(root)]
 
     @property
     def whole(self):
+        """True if the pack is the whole archive (pack files at the top, not in a subfolder)."""
         return self.root == ""
 
     def exists(self, rel):
+        """True if the pack contains this file or folder."""
         full = (self.root + rel).rstrip("/")
         return any(n == full or n.startswith(full + "/") for n in self.names)
 
     def read(self, rel):
+        """The bytes of a file inside the pack."""
         return self.z.read(self.root + rel)
 
     def _members(self):
+        """(zip entry, path inside the pack) for each file of the pack. Unsafe paths ("..") are
+        skipped.
+        """
         for info in self.z.infolist():
             n = info.filename
             if info.is_dir() or not n.startswith(self.root):
@@ -205,6 +231,7 @@ class _ZipSource:
             yield info, rel
 
     def copy_dir(self, dest):
+        """Unpack the pack into a new folder dest."""
         os.makedirs(dest)
         for info, rel in self._members():
             target = os.path.join(dest, *rel.split("/"))
@@ -213,6 +240,7 @@ class _ZipSource:
                 shutil.copyfileobj(s, d)
 
     def write_zip(self, dest):
+        """Write the pack as its own zip at dest (a plain copy if it is the whole archive)."""
         if self.whole:
             shutil.copyfile(self.zpath, dest)
             return
@@ -223,6 +251,11 @@ class _ZipSource:
 
 
 def _find_roots(names, marker):
+    """The folders inside an archive that are packs: those holding `marker` directly.
+
+    marker is "pack.mcmeta" (Java) or "manifest.json" (Bedrock). Mac's "__MACOSX" copies are
+    ignored, and so is any pack found inside another pack.
+    """
     roots = []
     for n in names:
         if n == marker or n.endswith("/" + marker):
@@ -238,6 +271,7 @@ def _find_roots(names, marker):
 
 
 def _wrong_edition_hint(has_other):
+    """Extra text for an error when the file looks like a pack for the other edition."""
     return " It looks like a pack for the other edition." if has_other else ""
 
 
@@ -314,6 +348,12 @@ def _lang(src, s):
 
 
 def _bedrock_manifest(src):
+    """Read what we need from a Bedrock pack's manifest.json.
+
+    Returns uuid and version (which the world files refer to), name and description (looked up in
+    the pack's language file if they are keys), and kind: RESOURCE for resource packs, BEHAVIOR
+    for packs with data or scripts, or None for other kinds (skins, worlds) that can't be added.
+    """
     m = _loads(src.read("manifest.json"))
     h = m["header"]
     types = {str(mod.get("type", "")).lower() for mod in m.get("modules", []) if isinstance(mod, dict)}
@@ -345,6 +385,11 @@ _NBT_ARRAY = {7: 1, 11: 4, 12: 8}
 
 
 def _nbt_read(b, p, t):
+    """Read one NBT value of type t at position p in bytes b. Returns (value, next position).
+
+    Compounds (10) become lists of [type, name, value]; lists (9) become [element type, items];
+    everything else stays as its raw bytes, so writing it back gives exactly the same bytes.
+    """
     if t in _NBT_FIXED:
         n = _NBT_FIXED[t]
         return b[p:p + n], p + n
@@ -378,6 +423,7 @@ def _nbt_read(b, p, t):
 
 
 def _nbt_write(out, t, v):
+    """Append one NBT value of type t to the bytearray out (the reverse of _nbt_read)."""
     if t in _NBT_FIXED or t in _NBT_ARRAY:
         out += v
     elif t == 8:
@@ -396,6 +442,7 @@ def _nbt_write(out, t, v):
 
 
 def _nbt_child(entries, name, t):
+    """The value of the entry called name with type t in a compound, or None."""
     for tt, n, v in entries:
         if tt == t and n == name.encode():
             return v
@@ -433,6 +480,7 @@ def sync_level_dat(world, present):
     dps = _nbt_child(data, "DataPacks", 10) if data is not None else None
     if dps is None:
         return []
+    # level.dat names data packs in the world folder "file/<name>".
     ids = {("file/" + n).encode() for n in present}
     msgs = []
     for key, drop, why in (
@@ -451,6 +499,7 @@ def sync_level_dat(world, present):
     out = bytearray([10])
     _nbt_write(out, 8, root_name)
     _nbt_write(out, 10, root)
+    # Keep the previous level.dat next to it, just in case.
     shutil.copy2(path, path + "_mcsm_backup")
     tmp = path + ".mcsm-tmp"
     with open(tmp, "wb") as f:
@@ -467,22 +516,30 @@ class PackHost:
     """A tiny web server that hands out one resource pack file to players."""
 
     def __init__(self, path, route, port, log):
+        """path: the pack file. route: the secret-ish URL path to serve it at. log: function for
+        messages.
+        """
         self.path, self.route, self.port, self.log = path, route, port, log
         self.httpd = None
 
     def start(self):
+        """Start serving in a background thread. Raises OSError if the port is taken."""
         host = self
 
         class Handler(BaseHTTPRequestHandler):
+            """Answers each download request from a player's game."""
             server_version = "MinecraftServerManager"
 
             def do_HEAD(self):
+                """Some clients ask for the size first."""
                 self._serve(False)
 
             def do_GET(self):
+                """Send the pack."""
                 self._serve(True)
 
             def _serve(self, body):
+                """Send the pack file for the right path, a 404 for any other."""
                 if urllib.parse.urlsplit(self.path).path != host.route:
                     self.send_error(404)
                     return
@@ -504,6 +561,7 @@ class PackHost:
                         host.log(f"Resource pack sent to {self.client_address[0]}.")
 
             def log_message(self, *_):
+                """Keep the default request logging out of the terminal."""
                 pass
 
         self.httpd = ThreadingHTTPServer(("", self.port), Handler)
@@ -511,9 +569,11 @@ class PackHost:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def stop(self):
+        """Stop serving. Done in a thread because shutdown() waits for open downloads."""
         httpd, self.httpd = self.httpd, None
         if httpd:
             def _down():
+                """Shut the web server down and free its port."""
                 httpd.shutdown()
                 httpd.server_close()
             threading.Thread(target=_down, daemon=True).start()
@@ -527,24 +587,30 @@ class PackManager:
     """Packs of one server. `ctrl` is its core.ServerController."""
 
     def __init__(self, ctrl):
+        """ctrl: the server's core.ServerController (gives its folder, settings and world)."""
         self.ctrl = ctrl
 
     @property
     def cfg(self):
+        """This server's settings dict. Pack choices are stored in it."""
         return self.ctrl.cfg
 
     @property
     def root(self):
+        """The server folder."""
         return self.ctrl.directory
 
     # ---- Java data packs -------------------------------------------------
     def datapack_dir(self):
+        """Where the world's turned-on data packs are: <world>/datapacks."""
         return os.path.join(self.ctrl.world_dir(), "datapacks")
 
     def disabled_dir(self):
+        """Where turned-off data packs are kept: <server>/datapacks-disabled/<world name>."""
         return os.path.join(self.root, "datapacks-disabled", os.path.basename(self.ctrl.world_dir()))
 
     def list_datapacks(self):
+        """All data packs, on and off: dicts with name, path, enabled, desc and zip."""
         out = []
         for enabled, d in ((True, self.datapack_dir()), (False, self.disabled_dir())):
             if not os.path.isdir(d):
@@ -561,10 +627,12 @@ class PackManager:
         return sorted(out, key=lambda x: x["name"].lower())
 
     def sync_level_dat(self):
+        """Bring level.dat in line with the data packs that are turned on (see sync_level_dat)."""
         present = {d["name"] for d in self.list_datapacks() if d["enabled"]}
         return sync_level_dat(self.ctrl.world_dir(), present)
 
     def set_datapack_enabled(self, item, on):
+        """Turn a data pack on or off by moving it between the datapacks and disabled folders."""
         dest_dir = self.datapack_dir() if on else self.disabled_dir()
         os.makedirs(dest_dir, exist_ok=True)
         dest = os.path.join(dest_dir, item["name"])
@@ -573,6 +641,12 @@ class PackManager:
         shutil.move(item["path"], dest)
 
     def _install_datapack(self, src):
+        """Copy a data pack into the server and return its name.
+
+        A pack that is turned off stays off when it's replaced by a newer copy. It is copied
+        under a temporary ".part" name first, so a half-finished copy is never loaded by the
+        server.
+        """
         name = safe_name(src.label)
         whole_zip = isinstance(src, _ZipSource) and src.whole
         if whole_zip and not name.lower().endswith(".zip"):
@@ -596,9 +670,13 @@ class PackManager:
 
     # ---- Java resource packs ---------------------------------------------
     def rp_dir(self):
+        """Where Java resource packs are kept: <server>/resourcepacks."""
         return os.path.join(self.root, "resourcepacks")
 
     def list_java_rps(self):
+        """The resource packs: dicts with name, path, desc, size and active (the one sent to
+        players).
+        """
         d, active = self.rp_dir(), self.cfg.get("rp_active") or ""
         if not os.path.isdir(d):
             return []
@@ -612,6 +690,7 @@ class PackManager:
         return out
 
     def _install_java_rp(self, src):
+        """Save a resource pack as a zip in rp_dir. Returns (name, warning or None if too big)."""
         d = self.rp_dir()
         os.makedirs(d, exist_ok=True)
         base = safe_name(src.label)
@@ -629,9 +708,12 @@ class PackManager:
         return name, warn
 
     def host_port(self):
+        """The port the app shares the resource pack on (25580 unless changed)."""
         return int(self.cfg.get("rp_port") or DEFAULT_HOST_PORT)
 
     def host_address(self):
+        """The address players download the pack from: the one set by the user, or this computer's.
+        """
         return (self.cfg.get("rp_address") or "").strip() or lan_ip()
 
     def prepare_java_rp(self, log):
@@ -674,15 +756,19 @@ class PackManager:
 
     # ---- Bedrock packs -----------------------------------------------------
     def bedrock_packs(self):
+        """The list of Bedrock pack records added through the app (stored in the settings)."""
         return self.cfg.setdefault("bedrock_packs", [])
 
     def pack_dir(self, kind):
+        """behavior_packs or resource_packs in the server folder."""
         return os.path.join(self.root, "behavior_packs" if kind == BEHAVIOR else "resource_packs")
 
     def bedrock_path(self, rec):
+        """The folder of an added Bedrock pack."""
         return os.path.join(self.pack_dir(rec["kind"]), rec["folder"])
 
     def list_bedrock(self, kind):
+        """The added Bedrock packs of one kind; missing=True if the folder has gone."""
         out = []
         for rec in self.cfg.get("bedrock_packs", []):
             if rec["kind"] == kind:
@@ -690,15 +776,18 @@ class PackManager:
         return out
 
     def _find_bedrock(self, uuid):
+        """The pack record with this uuid, or None."""
         return next((p for p in self.cfg.get("bedrock_packs", []) if p["uuid"] == uuid), None)
 
     def set_bedrock_enabled(self, uuid, on):
+        """Turn a Bedrock pack on or off for the world."""
         rec = self._find_bedrock(uuid)
         if rec:
             rec["enabled"] = on
             self.sync_bedrock_world()
 
     def remove_bedrock(self, uuid):
+        """Remove a Bedrock pack: its record, its folder (to the Trash) and its world entry."""
         rec = self._find_bedrock(uuid)
         if not rec:
             return
@@ -735,6 +824,8 @@ class PackManager:
                                     "Fix or delete it, then try again.") from e
                 if not isinstance(current, list):
                     raise PackError(f"{fname} in the world folder is not a list of packs.")
+            # Entries for packs the app manages are rewritten; entries for packs added some other
+            # way are kept untouched after ours.
             managed = {p["uuid"] for p in packs if p["kind"] == kind} | set(forget)
             ours = [{"pack_id": p["uuid"], "version": p["version"]} for p in packs
                     if p["kind"] == kind and p.get("enabled", True)
@@ -752,6 +843,12 @@ class PackManager:
             os.replace(tmp, path)
 
     def _import_bedrock(self, paths, stack):
+        """Copy Bedrock packs from the chosen files/folders (runs in a worker thread).
+
+        A pack already added (same uuid) is replaced in its existing folder and keeps its on/off
+        choice. Returns (added, problems, records); the records are saved on the main thread by
+        commit_bedrock, since the settings must only be changed there.
+        """
         errors, added, records = [], [], []
         known = {p["uuid"]: dict(p) for p in self.cfg.get("bedrock_packs", [])}
         for src in _collect(paths, "manifest.json", stack, errors):
@@ -795,6 +892,11 @@ class PackManager:
         return added, errors, records
 
     def _import_java(self, paths, stack):
+        """Copy Java packs from the chosen files/folders (runs in a worker thread).
+
+        A pack with a data folder is installed as a data pack, one with an assets folder as a
+        resource pack, and one with both as both.
+        """
         errors, added = [], []
         own = (self.datapack_dir(), self.disabled_dir(), self.rp_dir())
         for src in _collect(paths, "pack.mcmeta", stack, errors):

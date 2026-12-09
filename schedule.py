@@ -34,6 +34,7 @@ from core import State
 # --------------------------------------------------------------------------
 
 # name, § code, colour, friendly name
+# Minecraft's 16 chat colours.
 COLORS = [
     ("black", "0", "#000000", "Black"), ("dark_blue", "1", "#0000AA", "Dark blue"),
     ("dark_green", "2", "#00AA00", "Dark green"), ("dark_aqua", "3", "#00AAAA", "Dark aqua"),
@@ -45,6 +46,7 @@ COLORS = [
     ("yellow", "e", "#FFFF55", "Yellow"), ("white", "f", "#FFFFFF", "White"),
 ]
 COLOR = {c[0]: c for c in COLORS}
+# Text styles, named as in Java's text components.
 STYLES = ["bold", "italic", "underlined", "strikethrough", "obfuscated"]
 BEDROCK_STYLE = {"bold": "l", "italic": "o", "obfuscated": "k"}   # Bedrock has no underline/strikethrough
 SHOW = [("chat", "Chat message"), ("title", "Big title on screen"), ("actionbar", "Above the hotbar")]
@@ -76,6 +78,7 @@ def fill(runs, values):
 
 
 def plain(runs):
+    """The text of a message without any formatting."""
     return "".join(r.get("text", "") for r in runs)
 
 
@@ -94,6 +97,9 @@ def java_component(runs):
 
 
 def bedrock_text(runs):
+    """A message as Bedrock text: each part starts with §r (reset), then its colour code and §l
+    (bold), §o (italic), §k (scrambled). Bedrock has no underline or strikethrough codes.
+    """
     out = []
     for r in runs:
         codes = "§r"
@@ -148,6 +154,7 @@ def markup(runs, limit=None):
 
 
 def default_templates():
+    """The templates a new installation starts with. Their ids are used as defaults elsewhere."""
     return [
         {"id": "restart-warning", "name": "Restart warning", "show": "chat", "runs": [
             {"text": "[Server] ", "color": "gold", "bold": True},
@@ -171,6 +178,7 @@ def default_templates():
 
 
 def new_id():
+    """A short random id for a new template or schedule entry."""
     return uuid.uuid4().hex[:10]
 
 
@@ -178,15 +186,18 @@ def new_id():
 # Time
 # --------------------------------------------------------------------------
 
+# Units for "every N …" settings, with their length in seconds.
 UNITS = [("minutes", 60), ("hours", 3600), ("days", 86400)]
 UNIT_SECONDS = dict(UNITS)
 
 
 def every_seconds(item):
+    """The length in seconds of an item's "every N units" setting."""
     return max(1, int(item.get("every", 1))) * UNIT_SECONDS.get(item.get("unit", "minutes"), 60)
 
 
 def plural(n, word):
+    """"1 minute", "5 minutes"."""
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
@@ -203,6 +214,7 @@ def say_time(sec):
 
 
 def describe_every(item):
+    """"Every minute", "Every 30 minutes", "Every 2 days"."""
     n = max(1, int(item.get("every", 1)))
     unit = item.get("unit", "minutes")
     return "Every " + (unit[:-1] if n == 1 else f"{n} {unit}")
@@ -250,6 +262,9 @@ def next_daily(times, after):
 
 
 def default_restart():
+    """The restart settings a server starts with (off, daily at 04:00, warnings 15, 5 and 1 minutes
+    before).
+    """
     return {"enabled": False, "mode": "daily", "every": 12, "unit": "hours", "times": ["04:00"],
             "warn": [15, 5, 1], "warn_template": "restart-warning", "countdown": True,
             "countdown_template": "restart-countdown", "do_restart": True}
@@ -273,6 +288,7 @@ def plan(cfg):
 # Backups
 # --------------------------------------------------------------------------
 
+# The files and folders that make up a server's settings, per edition (backed up with "settings").
 CONFIG_FILES = {
     "java": ["server.properties", "ops.json", "whitelist.json", "banned-players.json", "banned-ips.json",
              "eula.txt"],
@@ -282,10 +298,12 @@ SETTINGS_NAME = "mc-server-manager-settings.json"
 
 
 def backup_dir(cfg):
+    """Where this server's backups go: the folder the user chose, or <server>/backups."""
     return cfg.get("backup_dir") or os.path.join(cfg["dir"], "backups")
 
 
 def _safe(name):
+    """A server name made safe for use in a file name."""
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "server"
 
 
@@ -349,6 +367,8 @@ def make_backup(ctrl, world=True, config=True, auto=True, progress=None):
                 info.mtime = time.time()
                 tar.addfile(info, io.BytesIO(settings))
                 expected[SETTINGS_NAME] = len(settings)
+        # Check the archive before giving it its real name: a damaged backup never looks like a good
+        # one.
         verify_backup(part, expected)
         os.replace(part, dest)
     except BaseException:
@@ -398,6 +418,11 @@ def verify_backup(path, expected):
 
 
 def prune_backups(cfg):
+    """Delete this server's oldest automatic backups beyond the number to keep.
+
+    Only files named "<server>-auto-…tar.gz" are ever deleted, so manual backups and anything
+    else in the folder are safe. Returns how many were removed.
+    """
     keep = int(cfg.get("backup_keep", 10))
     if keep <= 0:
         return 0
@@ -423,7 +448,9 @@ def prune_backups(cfg):
 # --------------------------------------------------------------------------
 
 class _ServerState:
+    """What the scheduler remembers about one server's coming restart (not saved to disk)."""
     def __init__(self):
+        """Nothing planned yet."""
         self.target = None        # epoch time of the coming restart
         self.key = None           # settings the target was worked out from
         self.manual = False       # started with "Restart with countdown"
@@ -439,14 +466,17 @@ class Scheduler:
     restart(ctrl) is called when a restart's time is up."""
 
     def __init__(self, templates, save, restart, notify=None):
+        """See the class text for the three callbacks. notify is optional and currently unused."""
         self.templates, self.save, self.restart_cb = templates, save, restart
         self.notify = notify or (lambda ctrl, text: None)
         self.state = {}
 
     def _st(self, ctrl):
+        """The restart memory for a server (made on first use)."""
         return self.state.setdefault(ctrl.cfg["id"], _ServerState())
 
     def template(self, tid):
+        """The template with this id, or None if it was deleted."""
         for t in self.templates():
             if t["id"] == tid:
                 return t
@@ -454,6 +484,11 @@ class Scheduler:
 
     # ---- sending -----------------------------------------------------------
     def values(self, ctrl, left=None, player=None):
+        """The values for the placeholders in a message.
+
+        left: seconds until a restart (for {time}, {minutes}, {seconds}). player: the player who
+        joined (for {player}); otherwise the first online player, or "Steve" for tests.
+        """
         v = {"server": ctrl.cfg.get("name", ""), "players": len(ctrl.players),
              "clock": datetime.now().strftime("%H:%M"),
              "player": player or (ctrl.players[0] if ctrl.players else "Steve")}
@@ -489,6 +524,9 @@ class Scheduler:
 
     # ---- restart countdown ----------------------------------------------------
     def _restart_key(self, ctrl, r):
+        """A fingerprint of the settings that decide the restart time. When it changes, the time is
+        worked out again.
+        """
         return json.dumps([r.get(k) for k in ("enabled", "mode", "every", "unit", "times")] + [ctrl.started_at])
 
     def next_restart(self, ctrl, now=None):
@@ -511,6 +549,7 @@ class Scheduler:
         return next_daily(times, max(now, ctrl.started_at + 300, st.last_fire + 1))
 
     def start_countdown(self, ctrl, minutes):
+        """Start a restart countdown of `minutes` now (the "Restart with Countdown…" button)."""
         st = self._st(ctrl)
         st.target = time.time() + minutes * 60
         st.manual = True
@@ -519,6 +558,9 @@ class Scheduler:
         self._warn_now(ctrl, st, st.target - time.time())
 
     def cancel(self, ctrl, tell_players=True):
+        """Call off the coming restart. The schedule carries on from the cancelled time, so the next
+        one is the following occurrence. tell_players sends "The restart has been cancelled.".
+        """
         st = self._st(ctrl)
         if st.target is None:
             return
@@ -540,6 +582,7 @@ class Scheduler:
         return left if st.manual or left <= max(warn, 10 if r.get("countdown") else 0) else None
 
     def _warn_now(self, ctrl, st, left):
+        """Send one warning straight away (used when a countdown starts)."""
         r = plan(ctrl.cfg)["restart"]
         marks = [m for m in r.get("warn", []) if left <= m * 60 + 1]
         if marks:
@@ -548,6 +591,13 @@ class Scheduler:
             self.send(ctrl, self.template(r.get("warn_template")), left)
 
     def _tick_restart(self, ctrl, now):
+        """Move a server's restart countdown along (called a few times a second).
+
+        Works out the restart time when needed, sends each warning as its time is reached, sends
+        the 10-second countdown, and when the time is up calls the restart callback (or just logs
+        it if automatic restart is off). Anything planned is dropped when the server isn't
+        running.
+        """
         st = self._st(ctrl)
         if ctrl.state != State.RUNNING:
             # stopped (or restarting) by hand: any countdown is off
@@ -596,6 +646,12 @@ class Scheduler:
 
     # ---- repeating messages ----------------------------------------------------
     def _tick_messages(self, ctrl, now):
+        """Send repeating messages that are due.
+
+        Each message remembers when it was last sent ("last", saved in the settings, so long
+        intervals like days survive app restarts). Nothing is sent in the first 90 seconds after
+        the server starts, so players aren't greeted by a burst of messages.
+        """
         msgs = plan(ctrl.cfg)["messages"]
         changed = False
         for m in msgs:
@@ -649,12 +705,14 @@ class Scheduler:
             to_player = m.get("to", "player") == "player"
 
             def go(tpl=tpl, to_player=to_player):
+                """After the wait: send the message, if the player is still online."""
                 if player in ctrl.players:    # still here
                     self.send(ctrl, tpl, player=player, to_player=to_player, force=True)
                 return False
             GLib.timeout_add(int(max(0, float(m.get("delay", 3))) * 1000), go)
 
     def tick(self, ctrls):
+        """Check every server's schedule. Called by the app about four times a second."""
         now = time.time()
         for ctrl in ctrls:
             try:

@@ -18,6 +18,7 @@ _css_done = False
 
 
 def _install_css():
+    """Add this module's styles once: the dark chat-like editor and the colour swatches."""
     global _css_done
     if _css_done:
         return
@@ -38,6 +39,9 @@ def _install_css():
 
 
 def _alert(parent, heading, body, ok_label=None, on_ok=None, destructive=False):
+    """Show a message dialog. With ok_label it asks a question and runs on_ok() if the user agrees
+    (destructive=True makes the button red); without it, it's just an OK message.
+    """
     d = Adw.AlertDialog(heading=heading, body=body)
     if ok_label:
         d.add_response("cancel", "Cancel")
@@ -70,7 +74,18 @@ def _when(ts):
 # --------------------------------------------------------------------------
 
 class TemplateEditor(Adw.Dialog):
+    """The dialog for writing a message template.
+
+    The text lives in a Gtk.TextView whose tags mirror Minecraft's formatting: one tag per style
+    (bold, italic, underlined, strikethrough, obfuscated) and one per colour ("c:red"…). runs()
+    turns the tagged text into the list of {"text", "color", "bold"…} parts that schedule.py
+    sends. self.cur is the style for the next typed text, like the current style in a word
+    processor.
+    """
     def __init__(self, win, template, on_save):
+        """template: the template to edit (a copy is edited). on_save(template) is called with the
+        result.
+        """
         super().__init__(title="Message Template", content_width=640, content_height=560)
         _install_css()
         self.win, self.on_save = win, on_save
@@ -143,6 +158,7 @@ class TemplateEditor(Adw.Dialog):
 
     # ---- toolbar -----------------------------------------------------------
     def _toolbar(self):
+        """The formatting buttons: styles, colour picker, placeholder menu and clear formatting."""
         bar = Gtk.Box(spacing=4)
         self.style_btns = {}
         linked = Gtk.Box()
@@ -216,15 +232,18 @@ class TemplateEditor(Adw.Dialog):
 
     # ---- text and tags -------------------------------------------------------
     def _tags_for(self, style):
+        """The text tag names for a style dict."""
         names = [s for s in S.STYLES if style.get(s)]
         if style.get("color"):
             names.append("c:" + style["color"])
         return names
 
     def _all_tags(self):
+        """Every formatting tag name."""
         return list(S.STYLES) + ["c:" + c[0] for c in S.COLORS]
 
     def _load_runs(self, runs):
+        """Put a template's text into the editor with its formatting."""
         self._busy = True
         self.buf.set_text("")
         for r in runs:
@@ -232,6 +251,9 @@ class TemplateEditor(Adw.Dialog):
         self._busy = False
 
     def runs(self):
+        """The editor's text as message parts: neighbouring letters with the same formatting are
+        joined.
+        """
         out = []
         it = self.buf.get_start_iter()
         while not it.is_end():
@@ -251,6 +273,7 @@ class TemplateEditor(Adw.Dialog):
         return [r for r in out if r["text"]]
 
     def _on_insert(self, buf, end, text, _length):
+        """Typed or pasted text gets the current style (self.cur), replacing whatever it had."""
         if self._busy:
             return
         start = end.copy()
@@ -261,6 +284,9 @@ class TemplateEditor(Adw.Dialog):
             buf.apply_tag_by_name(n, start, end)
 
     def _on_mark(self, buf, it, mark):
+        """The cursor moved: take on the style of the text just before it and show it on the
+        buttons.
+        """
         if self._busy or mark not in (buf.get_insert(), buf.get_selection_bound()) or buf.get_has_selection():
             return
         # pick up the style of the text just before the cursor, like a word processor
@@ -272,6 +298,7 @@ class TemplateEditor(Adw.Dialog):
             self._show_cur()
 
     def _show_cur(self):
+        """Show the current style on the toolbar (without the buttons' own handlers reacting)."""
         self._busy = True
         for s, b in self.style_btns.items():
             b.set_active(bool(self.cur.get(s)))
@@ -281,10 +308,12 @@ class TemplateEditor(Adw.Dialog):
         self._busy = False
 
     def _selection(self):
+        """(start, end) of the selected text, or None."""
         b = self.buf.get_selection_bounds()
         return (b[0], b[1]) if b else None
 
     def _on_style(self, btn, style):
+        """A style button was clicked: apply it to the selection, and to what's typed next."""
         if self._busy:
             return
         on = btn.get_active()
@@ -295,6 +324,7 @@ class TemplateEditor(Adw.Dialog):
         self.view.grab_focus()
 
     def _set_color(self, name):
+        """Use a colour (None = no colour) for the selection and for what's typed next."""
         self.cur["color"] = name
         sel = self._selection()
         if sel:
@@ -306,6 +336,7 @@ class TemplateEditor(Adw.Dialog):
         self.view.grab_focus()
 
     def _clear(self):
+        """Remove all formatting from the selection, or from everything if nothing is selected."""
         sel = self._selection() or (self.buf.get_start_iter(), self.buf.get_end_iter())
         for n in self._all_tags():
             self.buf.remove_tag_by_name(n, *sel)
@@ -314,10 +345,12 @@ class TemplateEditor(Adw.Dialog):
 
     # ---- actions ---------------------------------------------------------------
     def _current(self):
+        """The template as it is in the editor right now."""
         return dict(self.tpl, name=self.name_row.get_text().strip(), runs=self.runs(),
                     show=S.SHOW[self.show_row.get_selected()][0])
 
     def _test(self):
+        """Send the message as it is now to everyone on the selected server."""
         c = self.win.ctrl
         if not c or c.state != State.RUNNING:
             return self.win.toast("Start the server first, then send a test.")
@@ -329,6 +362,7 @@ class TemplateEditor(Adw.Dialog):
         self.win.scheduler.send(c, t, left=300, force=True)
 
     def _save(self):
+        """Check the template has a name and text, hand it to on_save, and close."""
         t = self._current()
         if not t["name"]:
             return self.win.toast("Give the template a name.")
@@ -343,7 +377,9 @@ class TemplateEditor(Adw.Dialog):
 # --------------------------------------------------------------------------
 
 class MessageDialog(Adw.Dialog):
+    """The dialog for adding or changing a repeating message."""
     def __init__(self, view, msg, is_new):
+        """view: the ScheduleView. msg: the message entry to edit (a new, empty one when is_new)."""
         super().__init__(title="Repeating Message", content_width=460)
         self.view, self.msg = view, msg
         tv = Adw.ToolbarView()
@@ -383,6 +419,7 @@ class MessageDialog(Adw.Dialog):
         self.set_child(tv)
 
     def _save(self, is_new):
+        """Store the choices. A new or changed interval starts counting from now."""
         if not self.tpl_ids:
             return self.view.win.toast("Make a message template first.")
         new_every = (int(self.every.get_value()), S.UNITS[self.unit.get_selected()][0])
@@ -396,11 +433,14 @@ class MessageDialog(Adw.Dialog):
         self.close()
 
 
+# Who a join message is shown to: (stored value, text shown).
 JOIN_TO = [("player", "The player who joined"), ("everyone", "Everyone on the server")]
 
 
 class JoinDialog(Adw.Dialog):
+    """The dialog for adding or changing a message shown when a player joins."""
     def __init__(self, view, msg, is_new):
+        """view: the ScheduleView. msg: the join entry to edit (a new, empty one when is_new)."""
         super().__init__(title="Join Message", content_width=460)
         self.view, self.msg = view, msg
         tv = Adw.ToolbarView()
@@ -440,6 +480,7 @@ class JoinDialog(Adw.Dialog):
         self.set_child(tv)
 
     def _save(self, is_new):
+        """Store the choices and refresh the tab."""
         if not self.tpl_ids:
             return self.view.win.toast("Make a message template first.")
         self.msg.update(template=self.tpl_ids[self.tpl_row.get_selected()], to=JOIN_TO[self.to.get_selected()][0],
@@ -455,7 +496,13 @@ class JoinDialog(Adw.Dialog):
 # --------------------------------------------------------------------------
 
 class ScheduleView(Gtk.Box):
+    """The Schedule tab for the selected server.
+
+    It is rebuilt from the settings whenever something is added, removed or the server changes
+    (rebuild), and its time texts ("next in 12 min") are updated every second (refresh).
+    """
     def __init__(self, win):
+        """win: the main window (gives the settings, the scheduler and toasts)."""
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         _install_css()
         self.win = win
@@ -465,16 +512,20 @@ class ScheduleView(Gtk.Box):
 
     @property
     def templates(self):
+        """The shared template list."""
         return self.win.cfg.data["templates"]
 
     def _save(self):
+        """Save the app settings."""
         self.win.cfg.save()
 
     def load(self, ctrl):
+        """Show the schedule of this server (None when there are no servers)."""
         self.ctrl = ctrl
         self.rebuild()
 
     def rebuild(self):
+        """Build the whole page again from the current settings."""
         if self.page is not None:
             self.remove(self.page)
         self.page = Adw.PreferencesPage(vexpand=True)
@@ -505,6 +556,9 @@ class ScheduleView(Gtk.Box):
 
     # ---- helpers -----------------------------------------------------------
     def template_combo(self, title, selected_id, subtitle=None):
+        """A drop-down of the templates with selected_id chosen. Returns (row, list of ids in
+        order).
+        """
         ids = [t["id"] for t in self.templates]
         row = Adw.ComboRow(title=title, model=Gtk.StringList.new([t["name"] for t in self.templates]))
         if subtitle:
@@ -514,9 +568,11 @@ class ScheduleView(Gtk.Box):
         return row, ids
 
     def _template(self, tid):
+        """The template with this id, or None."""
         return next((t for t in self.templates if t["id"] == tid), None)
 
     def _icon_button(self, icon, tip, cb):
+        """A small flat icon button for the end of a row."""
         b = Gtk.Button(icon_name=icon, tooltip_text=tip, valign=Gtk.Align.CENTER)
         b.add_css_class("flat")
         b.connect("clicked", lambda *_: cb())
@@ -524,6 +580,7 @@ class ScheduleView(Gtk.Box):
 
     # ---- repeating messages ------------------------------------------------
     def _build_messages(self):
+        """The "Repeating messages" section."""
         add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic",
                                                                          label="Add"))
         add.add_css_class("flat")
@@ -543,6 +600,7 @@ class ScheduleView(Gtk.Box):
             row.set_subtitle_lines(2)
 
             def sub(m=m):
+                """The row's subtitle: how often, conditions and when it's next due."""
                 bits = [S.describe_every(m)]
                 if m.get("only_players", True):
                     bits.append("only when players are online")
@@ -566,6 +624,7 @@ class ScheduleView(Gtk.Box):
         self.page.add(g)
 
     def _toggle_message(self, m, on):
+        """Switch a repeating message on or off (switching on starts the wait again)."""
         m["enabled"] = on
         if on:
             m["last"] = time.time()
@@ -573,6 +632,7 @@ class ScheduleView(Gtk.Box):
         self.refresh()
 
     def _send_now(self, m):
+        """Send a repeating message right away (and count the next one from now)."""
         c = self.ctrl
         if c.state != State.RUNNING:
             return self.win.toast("The server isn't running.")
@@ -585,18 +645,21 @@ class ScheduleView(Gtk.Box):
             self.win.toast("Not sent: nobody is online." if not c.players else "Couldn't send it.")
 
     def save_message(self, m, is_new):
+        """Store a new or changed repeating message."""
         if is_new:
             self.plan["messages"].append(m)
         self._save()
         self.rebuild()
 
     def remove_message(self, m):
+        """Delete a repeating message."""
         self.plan["messages"].remove(m)
         self._save()
         self.rebuild()
 
     # ---- join messages -----------------------------------------------------
     def _build_join(self):
+        """The "When a player joins" section."""
         add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic",
                                                                          label="Add"))
         add.add_css_class("flat")
@@ -630,18 +693,21 @@ class ScheduleView(Gtk.Box):
         self.page.add(g)
 
     def save_join(self, m, is_new):
+        """Store a new or changed join message."""
         if is_new:
             self.plan["join"].append(m)
         self._save()
         self.rebuild()
 
     def remove_join(self, m):
+        """Delete a join message."""
         self.plan["join"].remove(m)
         self._save()
         self.rebuild()
 
     # ---- templates ---------------------------------------------------------
     def _build_templates(self):
+        """The "Message templates" section, with a coloured preview of each template."""
         add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic",
                                                                          label="New"))
         add.add_css_class("flat")
@@ -662,10 +728,12 @@ class ScheduleView(Gtk.Box):
         self.page.add(g)
 
     def _edit_template(self, t):
+        """Open the editor for a template, or for a new one when t is None."""
         is_new = t is None
         base = t or {"id": S.new_id(), "name": "", "show": "chat", "runs": []}
 
         def done(new):
+            """Store the edited template in the list."""
             if is_new:
                 self.templates.append(new)
             else:
@@ -675,6 +743,7 @@ class ScheduleView(Gtk.Box):
         TemplateEditor(self.win, base, done).present(self.win)
 
     def _copy_template(self, t):
+        """Add a copy of a template right after it."""
         import copy
         c = copy.deepcopy(t)
         c.update(id=S.new_id(), name=t["name"] + " (copy)")
@@ -683,6 +752,7 @@ class ScheduleView(Gtk.Box):
         self.rebuild()
 
     def _uses(self, tid):
+        """Where a template is used, as descriptions like "Survival (join message)"."""
         out = []
         for s in self.win.cfg.servers:
             p = S.plan(s)
@@ -696,12 +766,14 @@ class ScheduleView(Gtk.Box):
         return out
 
     def _delete_template(self, t):
+        """Delete a template after asking, unless something still uses it."""
         uses = self._uses(t["id"])
         if uses:
             return _alert(self.win, "This template is in use",
                           "Choose a different template here first:\n• " + "\n• ".join(uses))
 
         def go():
+            """The user agreed: delete it."""
             self.templates.remove(t)
             self._save()
             self.rebuild()
@@ -709,6 +781,7 @@ class ScheduleView(Gtk.Box):
 
     # ---- scheduled restart -------------------------------------------------
     def _build_restart(self):
+        """The "Scheduled restart" section. Every change is saved straight away."""
         r = self.plan["restart"]
         g = Adw.PreferencesGroup(title="Scheduled restart",
                                  description="Restarting now and then keeps a server running smoothly. "
@@ -748,6 +821,7 @@ class ScheduleView(Gtk.Box):
         nxt.set_subtitle_lines(2)
 
         def next_text():
+            """The "Next restart" row's subtitle."""
             sch = self.win.scheduler
             left = sch.countdown_left(self.ctrl)
             st = sch._st(self.ctrl)
@@ -767,6 +841,7 @@ class ScheduleView(Gtk.Box):
                             tooltip_text="Skip the next restart (if players were warned, they're told)")
 
         def skip(*_):
+            """Skip the next restart (players are told only if they were already warned)."""
             st = self.win.scheduler._st(self.ctrl)
             if st.target is None:
                 return self.win.toast("There's no restart coming up to skip.")
@@ -792,6 +867,7 @@ class ScheduleView(Gtk.Box):
         now_btn.set_popover(pop)
 
         def start_cd(*_):
+            """Start a restart countdown now with the chosen number of minutes."""
             pop.popdown()
             if self.ctrl.state != State.RUNNING:
                 return self.win.toast("The server isn't running.")
@@ -802,6 +878,7 @@ class ScheduleView(Gtk.Box):
         g.add(nxt)
 
         def show_mode():
+            """Show the rows that belong to the chosen kind of schedule."""
             interval = mode.get_selected() == 0
             every.set_visible(interval)
             unit.set_visible(interval)
@@ -810,6 +887,7 @@ class ScheduleView(Gtk.Box):
         show_mode()
 
         def changed(*_):
+            """Save the switches and drop-downs (the shortest allowed interval is 10 minutes)."""
             r.update(enabled=en.get_active(), mode="interval" if mode.get_selected() == 0 else "daily",
                      every=int(every.get_value()), unit=S.UNITS[unit.get_selected()][0],
                      countdown=cd.get_active(), do_restart=do.get_active())
@@ -831,6 +909,7 @@ class ScheduleView(Gtk.Box):
             w.connect(sig, changed)
 
         def apply_times(row):
+            """Check and save the daily restart times."""
             try:
                 ts = S.parse_times(row.get_text())
             except ValueError as e:
@@ -847,6 +926,7 @@ class ScheduleView(Gtk.Box):
         times.connect("apply", apply_times)
 
         def apply_warn(row):
+            """Check and save the warning minutes."""
             try:
                 ws = S.parse_minutes(row.get_text())
             except ValueError as e:
@@ -862,6 +942,7 @@ class ScheduleView(Gtk.Box):
 
     # ---- backups -------------------------------------------------------------
     def _build_backup(self):
+        """The "Backup when restarting" section: what to back up, where, and how many to keep."""
         cfg = self.ctrl.cfg
         b = self.plan["backup"]
         g = Adw.PreferencesGroup(title="Backup when restarting",
@@ -903,6 +984,7 @@ class ScheduleView(Gtk.Box):
         self.page.add(g)
 
     def _choose_folder(self, row):
+        """Let the user pick a different backup folder."""
         dlg = Gtk.FileDialog(title="Choose a backup folder")
         try:
             dlg.set_initial_folder(Gio.File.new_for_path(S.backup_dir(self.ctrl.cfg)))
@@ -910,6 +992,7 @@ class ScheduleView(Gtk.Box):
             pass
 
         def done(d, res):
+            """The folder dialog closed: use the chosen folder (if any)."""
             try:
                 f = d.select_folder_finish(res)
             except GLib.Error:
@@ -919,6 +1002,7 @@ class ScheduleView(Gtk.Box):
         dlg.select_folder(self.win, None, done)
 
     def _set_folder(self, path, row):
+        """Use this backup folder ("" = the server's own backups folder)."""
         if path and not os.access(path, os.W_OK):
             return self.win.toast("That folder can't be written to.")
         self.ctrl.cfg["backup_dir"] = path
