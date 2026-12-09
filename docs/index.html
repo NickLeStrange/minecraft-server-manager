@@ -310,8 +310,7 @@ footer .panel { display: inline-block; max-width: 900px; }
     <!-- ============================================================ -->
     <section class="panel" id="running" data-title="▶️ Running your server">
       <h2><span class="emo">▶️</span> Running your server</h2>
-      <figure><img src="img/console.png" alt="The Console tab with a running server"><figcaption>The top bar shows the server's status, how many players are online, how long it has been running and how big the world is.</figcaption></figure>
-      <p><b>World size</b> shows how much disk space the world currently in use takes up, and it keeps updating as players explore (every few seconds while the server runs). It switches from KiB to MiB to GiB as the world grows (1 GiB is 1024 MiB). Hover over it to see the world's name and folder. If you change <b>World name</b> in Settings, it shows the new world once the server has created it.</p>
+      <figure><img src="img/console.png" alt="The Console tab with a running server"><figcaption>The top bar shows the server's status, how many players are online and how long it has been running. The panel on the right shows how hard your computer is working.</figcaption></figure>
       <h3>Start, Restart, Stop</h3>
       <table>
         <tr><th>Status</th><th>What it means</th></tr>
@@ -332,6 +331,18 @@ footer .panel { display: inline-block; max-width: 900px; }
         <li>Starting the app again from your app list also brings the window back.</li>
       </ul>
       <div class="callout note"><b class="t">Good to know</b>On Ubuntu, tray icons come from the <b>Ubuntu AppIndicators</b> extension, which is on by default. If it's off, the app tells you, and you can turn it on in the <b>Extensions</b> app. Keyboard shortcuts that minimize windows (like <kbd>Super</kbd>+<kbd>H</kbd>) still minimize the app normally, so use the window's own minimize button to send it to the tray.</div>
+
+      <h3>Server resources: how hard is your computer working?</h3>
+      <p>Next to the Console is the <b>Server resources</b> panel. The graphs scroll sideways like a heart monitor: the newest moment is on the right, and they show the last 5 minutes.</p>
+      <table>
+        <tr><th>What you see</th><th>What it means</th></tr>
+        <tr><td><b>CPU</b> <span style="color:#3584e4">(blue graph)</span></td><td>How busy the server keeps your computer's processor, as a share of the <i>whole</i> computer. A few percent is normal. Short spikes happen when players explore new land or lots of things happen at once.</td></tr>
+        <tr><td><b>Server memory</b> <span style="color:#2ec27e">(green graph)</span></td><td>How much memory (RAM) this server is using. On Java servers, the dashed line is your <b>Maximum memory</b> setting.</td></tr>
+        <tr><td><b>Computer memory</b></td><td>All of your computer's memory. <span style="color:#2ec27e">Green</span> is this server, grey is everything else (other apps and servers), and the empty part is free.</td></tr>
+        <tr><td><b>World size</b></td><td>How much disk space the world in use takes up. It keeps growing as players explore, and switches from KiB to MiB to GiB (1 GiB is 1024 MiB). Hover over it to see the world's folder.</td></tr>
+      </table>
+      <div class="callout note"><b class="t">Java memory climbs, and that's OK</b>A Java server grabs memory as it needs it, and then <b>keeps</b> it instead of giving it back. So its green line usually creeps up toward the dashed line and stays there, even if nobody is playing. That's normal, not a problem. If the <b>Computer memory</b> bar is nearly full, lower <b>Maximum memory</b> in the Settings tab or close other programs.</div>
+      <p>Each server keeps its own history, even when you're looking at another one. When a server stops, its numbers show <b>—</b> and its graph fades off to the left. To make more room for the Console, click the <b>panel button</b> at the top right of the Console to hide or show it (the app remembers your choice). It also hides by itself when the window is narrow.</p>
 
       <h3>The Console: the server's diary</h3>
       <p>The Console tab shows everything the server says. The colours help:</p>

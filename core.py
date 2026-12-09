@@ -194,6 +194,61 @@ def write_eula(directory):
         f.write("eula=true\n")
 
 
+# --------------------------------------------------------------------------
+# CPU and memory use (read from /proc)
+# --------------------------------------------------------------------------
+
+CPU_COUNT = os.cpu_count() or 1
+_CLK_TCK = os.sysconf("SC_CLK_TCK")
+_PAGE = os.sysconf("SC_PAGE_SIZE")
+STATS_SECONDS = 300       # how much history the graphs show
+STATS_INTERVAL = 2        # seconds between samples
+
+
+def _process_tree(pid):
+    """pid and all its descendants (the servers normally have none, but be safe)."""
+    out, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        try:
+            for tid in os.listdir(f"/proc/{p}/task"):
+                with open(f"/proc/{p}/task/{tid}/children") as f:
+                    todo += [int(c) for c in f.read().split()]
+        except OSError:
+            pass
+    return out
+
+
+def process_usage(pid):
+    """(cpu ticks used so far, resident memory in bytes) for a process and its children."""
+    ticks = rss = 0
+    for p in _process_tree(pid):
+        try:
+            with open(f"/proc/{p}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            ticks += int(fields[11]) + int(fields[12])   # utime + stime
+            with open(f"/proc/{p}/statm") as f:
+                rss += int(f.read().split()[1]) * _PAGE
+        except (OSError, IndexError, ValueError):
+            pass
+    return ticks, rss
+
+
+def system_memory():
+    """(total, used) memory of the computer in bytes. Used = total - available."""
+    info = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k] = int(v.split()[0]) * 1024
+    except (OSError, ValueError):
+        return 0, 0
+    total = info.get("MemTotal", 0)
+    return total, total - info.get("MemAvailable", info.get("MemFree", 0))
+
+
 def folder_size(path):
     """Total size in bytes of every file under path (links are not followed)."""
     total = 0
@@ -489,6 +544,9 @@ class ServerController:
         self._crash_times = deque(maxlen=5)
         self._kill_timer = None
         self._pack_host = None
+        # Resource history for the graphs: (time, cpu % of the whole computer, memory bytes).
+        self.stats = deque(maxlen=STATS_SECONDS // STATS_INTERVAL + 5)
+        self._cpu_last = None
         self.packs = packs.PackManager(self)
         self._refresh_max_players()
 
@@ -669,6 +727,27 @@ class ServerController:
         self._restart_pending = True
         self._set_state(State.RESTARTING)
         self.stop()
+
+    # ---- resource use ------------------------------------------------------
+    def sample_stats(self):
+        """Record CPU and memory use now (called every STATS_INTERVAL seconds)."""
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            self._cpu_last = None
+            return None
+        now = time.monotonic()
+        ticks, rss = process_usage(proc.pid)
+        last, self._cpu_last = self._cpu_last, (now, ticks, proc.pid)
+        if not last or last[2] != proc.pid or now <= last[0]:
+            return None  # need two readings to work out CPU use
+        cpu = (ticks - last[1]) / _CLK_TCK / (now - last[0]) / CPU_COUNT * 100
+        sample = (now, max(0.0, min(cpu, 100.0)), rss)
+        self.stats.append(sample)
+        return sample
+
+    def max_memory(self):
+        """The Java maximum memory setting in bytes (None for Bedrock)."""
+        return int(self.cfg.get("mem_max", 2048)) * 1048576 if self.is_java else None
 
     # ---- packs -----------------------------------------------------------
     def _prepare_packs(self):

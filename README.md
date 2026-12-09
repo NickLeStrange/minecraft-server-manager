@@ -26,9 +26,13 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   minecraft.net download page uses) and accepts the EULA once you agree to it.
   You can also add a server folder you already have.
 - **Status and controls:** shows Stopped / Starting / Running / Restarting / Stopping,
-  with uptime, the size of the active world (updated every few seconds while running) and
-  Start / Restart / Stop buttons. A server that crashes restarts
+  with uptime and Start / Restart / Stop buttons. A server that crashes restarts
   on its own (at most 3 times in 10 minutes). You can turn this off.
+- **Server resources:** a panel beside the console with graphs of the last 5 minutes of the
+  server's CPU use (share of the whole computer) and memory (with the Java maximum memory
+  setting marked), the computer's memory split into this server and everything else, and the
+  size of the active world. Read from /proc every 2 seconds, kept per server. It can be hidden,
+  and hides itself in narrow windows.
 - **Run in the background:** an option in the menu (off by default). When it's on, closing or
   minimizing the window hides it to a system tray icon (servers keep running). Click the icon
   to show the window again, or right-click for server status and Quit. Uses the

@@ -13,7 +13,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+gi.require_version("Gsk", "4.0")
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 import core  # noqa: E402
 import packs  # noqa: E402
@@ -1350,6 +1351,236 @@ class PacksView(Gtk.Box):
 
 
 # --------------------------------------------------------------------------
+# Server resources panel (right of the console)
+# --------------------------------------------------------------------------
+
+CPU_COLOR = (0.21, 0.52, 0.89)     # blue
+MEM_COLOR = (0.18, 0.76, 0.49)     # green
+GiB = 1024 ** 3
+
+
+def _nice_ceiling(value, steps):
+    for s in steps:
+        if value <= s:
+            return s
+    return steps[-1] if steps else value
+
+
+def _rgba(rgb, alpha=1.0):
+    c = Gdk.RGBA()
+    c.red, c.green, c.blue, c.alpha = rgb[0], rgb[1], rgb[2], alpha
+    return c
+
+
+def _rect(x, y, w, h):
+    return Graphene.Rect().init(x, y, max(w, 0), max(h, 0))
+
+
+class Graph(Gtk.Widget):
+    """A small graph that scrolls sideways: the newest sample is on the right."""
+
+    def __init__(self, color, fmt, height=64):
+        super().__init__(height_request=height, hexpand=True)
+        self.color, self.fmt = color, fmt
+        self.points = []      # [(monotonic time, value)]
+        self.top = 1          # value at the top of the graph
+        self.limit = None     # dashed line (Java maximum memory)
+
+    def set_data(self, points, top, limit=None):
+        self.points, self.top, self.limit = points, max(top, 1e-9), limit
+        self.queue_draw()
+
+    def do_snapshot(self, sn):
+        w, h = self.get_width(), self.get_height()
+        if w <= 0 or h <= 0:
+            return
+        fg = self.get_color()
+        fgc = (fg.red, fg.green, fg.blue)
+        sn.append_color(_rgba(fgc, 0.06), _rect(0, 0, w, h))
+        for frac in (0.25, 0.5, 0.75):
+            sn.append_color(_rgba(fgc, 0.12), _rect(0, round(h * frac), w, 1))
+
+        def y(v):
+            return h - 1 - min(v / self.top, 1.0) * (h - 4)
+
+        now = time.monotonic()
+        span = core.STATS_SECONDS
+        runs, run, last_t = [], [], None   # a gap (server stopped) breaks the line
+        for t, v in self.points:
+            if now - t > span + core.STATS_INTERVAL:
+                continue
+            if last_t is not None and t - last_t > core.STATS_INTERVAL * 3:
+                runs.append(run)
+                run = []
+            run.append((w - (now - t) / span * w, y(v)))
+            last_t = t
+        runs.append(run)
+        line = Gsk.Stroke.new(1.6)
+        line.set_line_join(Gsk.LineJoin.ROUND)
+        for run in runs:
+            if not run:
+                continue
+            if len(run) == 1:
+                x, yy = run[0]
+                sn.append_color(_rgba(self.color), _rect(x - 1.5, yy - 1.5, 3, 3))
+                continue
+            area = Gsk.PathBuilder.new()
+            area.move_to(run[0][0], h)
+            for x, yy in run:
+                area.line_to(x, yy)
+            area.line_to(run[-1][0], h)
+            area.close()
+            sn.append_fill(area.to_path(), Gsk.FillRule.WINDING, _rgba(self.color, 0.22))
+            path = Gsk.PathBuilder.new()
+            path.move_to(*run[0])
+            for x, yy in run[1:]:
+                path.line_to(x, yy)
+            sn.append_stroke(path.to_path(), line, _rgba(self.color))
+        if self.limit:
+            ly = round(y(self.limit)) + 0.5
+            dash = Gsk.Stroke.new(1)
+            dash.set_dash([4, 3])
+            pb = Gsk.PathBuilder.new()
+            pb.move_to(0, ly)
+            pb.line_to(w, ly)
+            sn.append_stroke(pb.to_path(), dash, _rgba(fgc, 0.6))
+        if not self.fmt:
+            return
+        # scale, top left
+        layout = self.create_pango_layout(self.fmt(self.top))
+        layout.set_font_description(Pango.FontDescription.from_string("Sans 7.5"))
+        sn.save()
+        sn.translate(Graphene.Point().init(4, 2))
+        sn.append_layout(layout, _rgba(fgc, 0.6))
+        sn.restore()
+
+
+class MemoryBar(Gtk.Widget):
+    """The computer's memory: this server, everything else, free."""
+
+    def __init__(self):
+        super().__init__(height_request=12, hexpand=True)
+        self.total = self.used = self.server = 0
+
+    def set_values(self, total, used, server):
+        self.total, self.used, self.server = total, used, min(server, used)
+        self.queue_draw()
+
+    def do_snapshot(self, sn):
+        w, h = self.get_width(), self.get_height()
+        if w <= 0 or h <= 0:
+            return
+        fg = self.get_color()
+        fgc = (fg.red, fg.green, fg.blue)
+        clip = Gsk.RoundedRect()
+        clip.init_from_rect(_rect(0, 0, w, h), 3)
+        sn.push_rounded_clip(clip)
+        sn.append_color(_rgba(fgc, 0.1), _rect(0, 0, w, h))
+        if self.total:
+            sw = w * self.server / self.total
+            ow = w * (self.used - self.server) / self.total
+            sn.append_color(_rgba(MEM_COLOR), _rect(0, 0, sw, h))
+            sn.append_color(_rgba(fgc, 0.35), _rect(sw, 0, ow, h))
+        sn.pop()
+
+
+class ResourcePanel(Gtk.ScrolledWindow):
+    """CPU, memory and world size of the selected server, beside the console."""
+
+    def __init__(self):
+        super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER, width_request=290, hexpand=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                      margin_start=14, margin_end=14, margin_top=12, margin_bottom=12)
+        head = Gtk.Box(spacing=6)
+        t = Gtk.Label(label="Server resources", xalign=0, hexpand=True)
+        t.add_css_class("heading")
+        head.append(t)
+        span = Gtk.Label(label=f"last {core.STATS_SECONDS // 60} minutes")
+        span.add_css_class("dim-label")
+        span.add_css_class("caption")
+        head.append(span)
+        box.append(head)
+
+        self.cpu_val, self.cpu_sub, cpu_box = self._section(
+            box, "CPU", f"Share of the whole computer ({core.CPU_COUNT} cores)")
+        self.cpu_graph = Graph(CPU_COLOR, lambda v: f"{v:g}%")
+        cpu_box.insert_child_after(self.cpu_graph, cpu_box.get_first_child())
+        cpu_box.set_tooltip_text("How busy the server keeps the computer's processor. 100% would mean every "
+                                 f"core of all {core.CPU_COUNT} is fully busy.")
+
+        self.mem_val, self.mem_sub, self.mem_box = self._section(box, "Server memory", "")
+        self.mem_graph = Graph(MEM_COLOR, None)
+        self.mem_box.insert_child_after(self.mem_graph, self.mem_box.get_first_child())
+
+        self.sys_val, self.sys_sub, sys_box = self._section(box, "Computer memory", "")
+        self.sys_bar = MemoryBar()
+        sys_box.insert_child_after(self.sys_bar, sys_box.get_first_child())
+        sys_box.set_tooltip_text("All of this computer's memory. Green: this server. Grey: everything else "
+                                 "(other programs and servers). Empty: free.")
+
+        self.size_lbl, self.size_sub, self.size_box = self._section(box, "World size", "")
+        self.set_child(box)
+
+    def _section(self, parent, title, sub):
+        sec = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        row = Gtk.Box(spacing=6)
+        t = Gtk.Label(label=title, xalign=0, hexpand=True)
+        t.add_css_class("caption-heading")
+        val = Gtk.Label(label="—", xalign=1)
+        val.add_css_class("title-4")
+        val.add_css_class("numeric")
+        row.append(t)
+        row.append(val)
+        sec.append(row)
+        s = Gtk.Label(label=sub, xalign=0, wrap=True)
+        s.add_css_class("dim-label")
+        s.add_css_class("caption")
+        sec.append(s)
+        parent.append(sec)
+        return val, s, sec
+
+    def update(self, ctrl):
+        if ctrl is None:
+            return
+        stats = list(ctrl.stats)
+        running = ctrl.proc is not None and ctrl.proc.poll() is None and stats and time.monotonic() - stats[-1][0] < core.STATS_INTERVAL * 3
+        last = stats[-1] if running else None
+        window = [p for p in stats if time.monotonic() - p[0] <= core.STATS_SECONDS + core.STATS_INTERVAL]
+
+        peak_cpu = max((p[1] for p in window), default=0)
+        self.cpu_graph.set_data([(p[0], p[1]) for p in window],
+                                _nice_ceiling(peak_cpu * 1.15, [5, 10, 25, 50, 100]))
+        self.cpu_val.set_text(f"{last[1]:.1f}%" if last else "—")
+
+        peak_mem = max((p[2] for p in window), default=0)
+        limit = ctrl.max_memory()
+        if limit:
+            top = max(limit, peak_mem) * 1.1
+            self.mem_sub.set_text(f"Dashed line: Maximum memory ({core.fmt_bytes(limit)})")
+            self.mem_box.set_tooltip_text(
+                "Memory the server is using. Java servers keep memory once they've taken it, so this "
+                "usually climbs toward the Maximum memory setting and stays there. That's normal: it doesn't "
+                "mean the world is full. Change the maximum in the Settings tab.")
+        else:
+            top = _nice_ceiling(peak_mem * 1.2, [n * 1048576 for n in (256, 512, 1024, 2048, 4096, 8192,
+                                                                         16384, 32768, 65536)])
+            self.mem_sub.set_text("Memory the server is using")
+            self.mem_box.set_tooltip_text("Memory the Bedrock server is using. It grows with players and "
+                                          "loaded parts of the world, and shrinks again when it can.")
+        self.mem_graph.set_data([(p[0], p[2]) for p in window], top, limit)
+        self.mem_val.set_text(core.fmt_bytes(last[2]) if last else "—")
+
+        total, used = core.system_memory()
+        server = last[2] if last else 0
+        self.sys_bar.set_values(total, used, server)
+        tg = total / GiB
+        self.sys_val.set_text(f"{used / GiB:.1f} of {tg:.1f} GiB" if total else "—")
+        self.sys_sub.set_text(f"This server: {core.fmt_bytes(server)} · Everything else: "
+                              f"{core.fmt_bytes(max(used - server, 0))}" if last else
+                              "In use by all programs. Start the server to see its share.")
+
+
+# --------------------------------------------------------------------------
 # Main window
 # --------------------------------------------------------------------------
 
@@ -1366,6 +1597,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._settings_dirty = False
         self._size_busy = False   # a world size scan is running
         self._size_next = 0.0     # when to scan again
+        self._stats_next = 0.0    # when to sample CPU/memory again
+        self._panel_shown = None
 
         self.toasts = Adw.ToastOverlay()
         tv = Adw.ToolbarView()
@@ -1507,17 +1740,6 @@ class MainWindow(Adw.ApplicationWindow):
         ubox.append(ul)
         card.append(ubox)
 
-        sbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
-        self.size_lbl = Gtk.Label(label="—", width_chars=9)
-        self.size_lbl.add_css_class("title-3")
-        sl = Gtk.Label(label="world size")
-        sl.add_css_class("dim-label")
-        sl.add_css_class("caption")
-        sbox.append(self.size_lbl)
-        sbox.append(sl)
-        self.size_box = sbox
-        card.append(sbox)
-
         btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         self.start_btn = self._btn("Start", "media-playback-start-symbolic", "suggested-action",
                                    lambda *_: self.ctrl and self.ctrl.start())
@@ -1552,8 +1774,27 @@ class MainWindow(Adw.ApplicationWindow):
                                            margin_top=8, margin_end=18)
         self.autoscroll.add_css_class("osd")
         self.autoscroll.connect("toggled", lambda b: b.get_active() and self._scroll_end())
-        overlay.add_overlay(self.autoscroll)
-        box.append(overlay)
+        self.autoscroll.set_margin_end(0)
+        self.autoscroll.set_margin_top(0)
+        self.panel_btn = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic",
+                                          active=self.cfg.data.get("resources_panel", True),
+                                          tooltip_text="Show or hide server resources (CPU, memory, world size)")
+        self.panel_btn.add_css_class("osd")
+        self.panel_btn.connect("toggled", self._on_panel_toggled)
+        corner = Gtk.Box(spacing=6, halign=Gtk.Align.END, valign=Gtk.Align.START, margin_top=8, margin_end=18)
+        corner.append(self.autoscroll)
+        corner.append(self.panel_btn)
+        overlay.add_overlay(corner)
+        overlay.set_hexpand(True)
+        self.resources = ResourcePanel()
+        self.size_lbl, self.size_box, self.size_sub = (self.resources.size_lbl, self.resources.size_box,
+                                                       self.resources.size_sub)
+        self.panel_sep = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        upper = Gtk.Box(vexpand=True)
+        upper.append(overlay)
+        upper.append(self.panel_sep)
+        upper.append(self.resources)
+        box.append(upper)
         box.append(Gtk.Separator())
         self.cmdbar = CommandBar(self)
         box.append(self.cmdbar)
@@ -1632,6 +1873,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._scroll_end()
         self.size_lbl.set_text("—")
         self.refresh_world_size()
+        self.refresh_resources()
 
     def add_server(self, cfg):
         self.cfg.servers.append(cfg)
@@ -1741,8 +1983,33 @@ class MainWindow(Adw.ApplicationWindow):
             self.uptime_lbl.set_text("—")
         if time.time() >= self._size_next:
             self.refresh_world_size()
+        if time.monotonic() >= self._stats_next:
+            self._stats_next = time.monotonic() + core.STATS_INTERVAL
+            for ctrl in self.ctrls.values():   # every server keeps its own history
+                ctrl.sample_stats()
+            self.refresh_resources()
+        self._update_panel_visibility()
         self._update_tray()
         return True
+
+    def refresh_resources(self):
+        if self.ctrl and self.get_visible() and self._panel_shown:
+            self.resources.update(self.ctrl)
+
+    def _on_panel_toggled(self, btn):
+        self.cfg.data["resources_panel"] = btn.get_active()
+        self.cfg.save()
+        self._update_panel_visibility()
+
+    def _update_panel_visibility(self):
+        """Show the panel if wanted and the window is wide enough for it and the console."""
+        show = self.panel_btn.get_active() and (self.get_width() == 0 or self.get_width() >= 980)
+        if show != self._panel_shown:
+            self._panel_shown = show
+            self.resources.set_visible(show)
+            self.panel_sep.set_visible(show)
+            if show:
+                self.refresh_resources()
 
     def refresh_world_size(self):
         """Measure the active world folder in the background and show the result.
@@ -1769,11 +2036,12 @@ class MainWindow(Adw.ApplicationWindow):
             name = os.path.basename(world)
             if exists:
                 self.size_lbl.set_text(core.fmt_bytes(size))
+                self.size_sub.set_text(f"“{name}”, the active world")
                 self.size_box.set_tooltip_text(f"Size of the active world “{name}” ({size:,} bytes)\n{world}")
             else:
                 self.size_lbl.set_text("—")
-                self.size_box.set_tooltip_text(f"The world “{name}” hasn't been created yet. "
-                                               "It appears after the server's first start.")
+                self.size_sub.set_text(f"“{name}” hasn't been created yet. It appears after the first start.")
+                self.size_box.set_tooltip_text(world)
 
         def fail(_e):
             self._size_busy = False
