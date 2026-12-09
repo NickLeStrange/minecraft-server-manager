@@ -176,6 +176,26 @@ mark { background: #ffe36a; color: #000; }
 footer { text-align: center; font-size: .85rem; color: var(--muted); padding: 12px 20px 40px; }
 footer .panel { display: inline-block; max-width: 900px; }
 #no-results { display: none; }
+
+/* ---- settings dictionary ---- */
+.set-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; margin: 12px 0; }
+@media (max-width: 760px) { .set-bar { grid-template-columns: 1fr; } }
+.set-bar .seg button { padding: 6px 10px; white-space: nowrap; }
+.set-none { font-style: italic; color: var(--muted); margin: 4px 0 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: .9rem; margin: 10px 0 4px; }
+.badge { display: inline-block; font: 700 .72rem ui-monospace, monospace; padding: 2px 8px; color: #fff; letter-spacing: .5px; white-space: nowrap; vertical-align: middle; }
+.badge.pop { background: var(--grass); } .badge.some { background: var(--stone-dark); }
+.badge.leave { background: #8b3a2b; } .badge.app { background: var(--note); }
+.set-group summary .count { font: .8rem ui-monospace, monospace; color: var(--muted); margin-left: 6px; }
+.setting { background: var(--panel); border: 2px solid var(--edge-dark); border-left-width: 6px; padding: 8px 12px; margin: 8px 0; }
+.setting.pop { border-left-color: var(--grass); } .setting.some { border-left-color: var(--stone); }
+.setting.leave { border-left-color: #8b3a2b; } .setting.app { border-left-color: var(--note); }
+.setting .set-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.setting .set-head b { font-size: 1.02rem; }
+.setting p { margin: 4px 0 0; }
+.setting .vals { font-size: .88rem; color: var(--muted); margin-top: 4px; }
+.setting.hide, .set-group.hide { display: none; }
+.set-empty { display: none; font-style: italic; color: var(--muted); }
 @media print { nav.side, .top-btn, .controls { display: none; } .layout { display: block; } body { background: #fff; } }
 </style>
 </head>
@@ -379,11 +399,37 @@ footer .panel { display: inline-block; max-width: 900px; }
         <tr><td>World name</td><td>The world's folder. <b>Changing it starts a brand-new world</b> (the old one is kept, and you can switch back).</td></tr>
         <tr><td>World seed</td><td>The “recipe” for a new world. Leave empty for a random one. Only used when a new world is made.</td></tr>
         <tr><td>View distance</td><td>How far players can see. Lower it if the server is slow (laggy).</td></tr>
-        <tr class="ed java"><td><span class="chip java">Java</span> PvP</td><td>Whether players can hurt each other.</td></tr>
+        <tr class="ed java"><td><span class="chip java">Java</span> PvP</td><td>Whether players can hurt each other. In newer versions this isn't in Settings any more: it's a game rule. Send <code>gamerule pvp false</code> on the Console tab to turn it off.</td></tr>
         <tr class="ed java"><td><span class="chip java">Java</span> Hardcore</td><td>One life only!</td></tr>
         <tr class="ed bedrock"><td><span class="chip bedrock">Bedrock</span> Allow cheats</td><td>Lets operators use commands in the game.</td></tr>
         <tr><td>Server port</td><td>The “door number” players connect to. Only change it if two servers run at once: each needs its own port.</td></tr>
       </table>
+      <p>Curious about a setting that isn't here? <a href="#all-settings">Every setting explained</a> has them all.</p>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="all-settings" data-title="📋 Every setting explained">
+      <h2><span class="emo">📋</span> Every setting explained</h2>
+      <p>Your server has a lot of settings, but <b>you only need a few of them</b>. The rest are for special situations, and their normal values are already the best choice. Each setting has a label to help:</p>
+      <div class="legend">
+        <span><span class="badge pop">⭐ Popular</span> worth a look</span>
+        <span><span class="badge some">Sometimes</span> useful in some cases</span>
+        <span><span class="badge leave">🔒 Leave as is</span> technical, the normal value is best</span>
+        <span><span class="badge app">🤖 The app sets this</span> use the Packs tab instead</span>
+      </div>
+      <div class="set-bar">
+        <input id="set-q" type="search" placeholder="Find a setting, like “spawn” or “max-players”…" autocomplete="off" aria-label="Find a setting">
+        <div class="seg" role="group" aria-label="Which settings to show">
+          <button data-lvl="pop" aria-pressed="true">⭐ Popular</button>
+          <button data-lvl="some" aria-pressed="false">+ Sometimes</button>
+          <button data-lvl="all" aria-pressed="false">Everything</button>
+        </div>
+      </div>
+      <div class="callout tip"><b class="t">Matching the app</b>In the app's Settings tab, each setting shows a friendly name and, in small letters, its <b>code name</b> (like <code>max-players</code>). This list shows both, so you can find it either way. A setting isn't in your app? Your server version doesn't have it, which is fine.</div>
+      <div class="ed java" id="set-java"><h3><span class="chip java">Java</span> Java Edition settings</h3><div class="set-list" data-ed="java"></div></div>
+      <div class="ed bedrock" id="set-bedrock"><h3><span class="chip bedrock">Bedrock</span> Bedrock Edition settings</h3><div class="set-list" data-ed="bedrock"></div></div>
+      <p class="set-empty" id="set-empty">No settings match. Try another word, or choose <b>Everything</b>.</p>
+      <div class="callout note"><b class="t">Remember</b>Most changes only take effect after you <b>Save</b> and <b>restart</b> the server. If you change something and don't like it, the previous settings file is kept as <code>server.properties.bak</code> in the server folder.</div>
     </section>
 
     <!-- ============================================================ -->
@@ -657,6 +703,194 @@ footer .panel { display: inline-block; max-width: 900px; }
     get(k, d) { try { const v = localStorage.getItem("msm-guide:" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem("msm-guide:" + k, JSON.stringify(v)); } catch {} },
   };
+  /* ---- settings dictionary: [code name, label, level, group, what it does, values] ----
+     level: pop = popular, some = sometimes, leave = leave as is, app = the app sets it */
+  const GROUPS = {
+    players: "👥 Players & game", world: "🌍 The world", safety: "🛡️ Joining & safety",
+    perf: "⚡ Speed & performance", network: "🔌 Network & ports", packs: "🎨 Resource packs",
+    chat: "💬 Chat", cheat: "🕹️ Anti-cheat checks", logs: "🧪 Logs & add-on tools",
+    old: "🕰️ Older versions only",
+  };
+  const SETTINGS = {
+    java: [
+      ["motd", "Message of the day", "pop", "players", "The line of text shown under your server's name in everyone's server list. A fun place for a welcome message.", "Any text. Normally: A Minecraft Server"],
+      ["gamemode", "Game mode", "pop", "players", "The game mode new players start in. Players who have joined before keep theirs (see Force game mode).", "survival, creative, adventure or spectator. Normally: survival"],
+      ["difficulty", "Difficulty", "pop", "players", "How tough the world is. Peaceful has no monsters; hard has the toughest ones and you can starve.", "peaceful, easy, normal or hard. Normally: easy"],
+      ["max-players", "Max players", "pop", "players", "How many people can be online at the same time.", "A number. Normally: 20"],
+      ["hardcore", "Hardcore", "pop", "players", "One life only: players who die become spectators and can only watch. Best decided before the world is created.", "On or off. Normally: off"],
+      ["force-gamemode", "Force game mode", "some", "players", "Puts every player back into the game mode above each time they join. Handy for a creative-only server.", "On or off. Normally: off"],
+      ["player-idle-timeout", "Idle kick timeout", "some", "players", "Kicks players who haven't moved for this many minutes, to free up space. 0 means never.", "Minutes. Normally: 0"],
+      ["spawn-protection", "Spawn protection radius", "some", "players", "A safe zone around the world's spawn point where only operators can build or break blocks. Only works once someone is an operator. 0 turns it off.", "Blocks from spawn. Normally: 16"],
+      ["allow-flight", "Allow flight", "some", "players", "The server kicks players it thinks are flying, because that's usually cheating. Turn this on if a data pack lets players fly, so they aren't kicked by mistake.", "On or off. Normally: off"],
+      ["hide-online-players", "Hide online players", "some", "players", "Hides the names of who's online from the server list (the number still shows).", "On or off. Normally: off"],
+      ["op-permission-level", "Operator permission level", "leave", "players", "How powerful operators are. 4 lets them do everything, including stopping the server; 2 lets them use most game commands.", "1 to 4. Normally: 4"],
+      ["function-permission-level", "Function permission level", "leave", "players", "How powerful data pack functions are allowed to be.", "1 to 4. Normally: 2"],
+      ["level-name", "World name", "pop", "world", "The name of the world's folder. Type a new name to start a brand-new world; type the old name to go back to it.", "A folder name. Normally: world"],
+      ["level-seed", "World seed", "pop", "world", "The “recipe” for a new world. The same seed always makes the same landscape. Only used when a new world is created.", "Any text or number. Empty = random"],
+      ["level-type", "World type", "some", "world", "The kind of landscape for a new world: normal, flat (great for building), large biomes, amplified (huge mountains) or a single biome.", "Only used when a new world is created. Normally: minecraft:normal"],
+      ["generate-structures", "Generate structures", "some", "world", "Whether villages, temples and other buildings appear in newly explored land.", "On or off. Normally: on"],
+      ["max-world-size", "Max world size", "some", "world", "How far the world can stretch from the middle, in blocks. Smaller worlds use less disk space.", "Blocks. Normally: 29999984 (the full size)"],
+      ["generator-settings", "Generator settings", "leave", "world", "Extra instructions for flat or single-biome worlds, written in a special code format.", "Normally: {} (nothing)"],
+      ["initial-enabled-packs", "Initial enabled packs", "leave", "world", "Built-in packs to switch on when a world is first created. For your own data packs, use the Packs tab instead.", "Normally: vanilla"],
+      ["initial-disabled-packs", "Initial disabled packs", "leave", "world", "Built-in packs to keep off when a world is first created.", "Normally: empty"],
+      ["region-file-compression", "Region file compression", "leave", "world", "How the world files are packed on disk.", "deflate, lz4 or none. Normally: deflate"],
+      ["sync-chunk-writes", "Sync chunk writes", "leave", "world", "Makes the server wait until world changes are safely on disk. Safer, slightly slower.", "On or off. Normally: on"],
+      ["online-mode", "Online mode", "pop", "safety", "Checks with Microsoft that every player owns the game and is who they say they are. <b>Keep it on</b>: with it off, anyone could join using anyone's name.", "On or off. Normally: on"],
+      ["white-list", "Whitelist", "pop", "safety", "When on, only players on your list can join. Add friends with the <i>whitelist add</i> command on the Console tab. The best way to keep strangers out.", "On or off. Normally: off"],
+      ["enforce-whitelist", "Enforce whitelist", "some", "safety", "When the whitelist is switched on or reloaded, kicks anyone online who isn't on it.", "On or off. Normally: off"],
+      ["enable-code-of-conduct", "Enable code of conduct", "some", "safety", "Shows joining players your server's rules, which they must accept to play. You write the rules in text files in the server's <code>codeofconduct</code> folder.", "On or off. Normally: off"],
+      ["enforce-secure-profile", "Enforce secure profile", "some", "safety", "Requires players' chat messages to be signed, so they can be reported to Mojang. Leave on; only turn off if a player can't join because of an error about a profile key.", "On or off. Normally: on"],
+      ["log-ips", "Log IPs", "leave", "safety", "Whether players' internet addresses are written in the server's log.", "On or off. Normally: on"],
+      ["prevent-proxy-connections", "Prevent proxy connections", "leave", "safety", "Blocks players whose connection comes from a different place than the one they signed in from (for example some VPNs).", "On or off. Normally: off"],
+      ["accepts-transfers", "Accepts transfers", "leave", "safety", "Lets other servers send players here with the transfer command. Only for groups of linked servers.", "On or off. Normally: off"],
+      ["rate-limit", "Rate limit", "leave", "safety", "Kicks players whose game sends too many messages per second. 0 turns it off.", "Normally: 0"],
+      ["bug-report-link", "Bug report link", "leave", "safety", "A web link shown in players' pause menu for reporting problems with your server.", "A web address, or empty"],
+      ["view-distance", "View distance", "pop", "perf", "How far players can see, in chunks (blocks of 16×16). Lower it if the server is slow (laggy); raise it for nicer views if your computer is fast.", "3 to 32. Normally: 10"],
+      ["simulation-distance", "Simulation distance", "some", "perf", "How far from players the world is “alive”: crops grow, mobs move and machines run. Lower it to reduce lag.", "Chunks. Normally: 10"],
+      ["pause-when-empty-seconds", "Pause when empty", "some", "perf", "Pauses the world when nobody has been online for this many seconds, so the server rests when it isn't being used.", "Seconds. Normally: 60. 0 = never pause"],
+      ["entity-broadcast-range-percentage", "Entity broadcast range", "some", "perf", "How far away players can see mobs and items, as a percentage. Lower it to reduce lag.", "10 to 1000. Normally: 100"],
+      ["max-tick-time", "Max tick time", "leave", "perf", "If the server freezes for longer than this, it stops itself so it can be restarted. -1 turns this off.", "Milliseconds. Normally: 60000 (one minute)"],
+      ["max-chained-neighbor-updates", "Max chained neighbor updates", "leave", "perf", "A safety limit for huge chain reactions of blocks, like giant redstone machines.", "Normally: 1000000"],
+      ["network-compression-threshold", "Network compression threshold", "leave", "perf", "How big a network message must be before it gets squeezed smaller.", "Bytes. Normally: 256"],
+      ["use-native-transport", "Use native transport", "leave", "perf", "Uses a faster networking method on Linux.", "On or off. Normally: on"],
+      ["server-port", "Server port", "pop", "network", "The “door number” players connect to. Only change it if you run two Java servers at once: each needs its own port.", "1 to 65535. Normally: 25565"],
+      ["server-ip", "Server IP (bind address)", "leave", "network", "Which of the computer's network addresses the server uses. <b>Leave it empty</b>; filling it in wrongly stops anyone from joining.", "Normally: empty"],
+      ["enable-status", "Enable status", "leave", "network", "Whether the server shows as online in the server list. When off, it looks offline, but people can still join.", "On or off. Normally: on"],
+      ["enable-query", "Enable query", "leave", "network", "Lets server-list websites ask your server for its player count.", "On or off. Normally: off"],
+      ["query.port", "Query port", "leave", "network", "The port used by Enable query.", "Normally: 25565"],
+      ["enable-rcon", "Enable RCON", "leave", "network", "Remote control: lets other programs send commands to the server over the network. This app doesn't need it. If you turn it on, use a strong password and never forward its port.", "On or off. Normally: off"],
+      ["rcon.port", "RCON port", "leave", "network", "The port used by RCON.", "Normally: 25575"],
+      ["rcon.password", "RCON password", "leave", "network", "The password for RCON.", "Normally: empty"],
+      ["broadcast-rcon-to-ops", "Broadcast RCON to ops", "leave", "network", "Shows operators the commands sent through RCON.", "On or off. Normally: on"],
+      ["broadcast-console-to-ops", "Broadcast console to ops", "some", "network", "Shows operators in the game the commands you send from the Console tab.", "On or off. Normally: on"],
+      ["management-server-enabled", "Management server (and the other management-server settings)", "leave", "network", "A way for other programs to manage the server over the network. This app doesn't use it. The related settings (host, port, secret, allowed origins and the TLS ones) only matter when it's on.", "On or off. Normally: off"],
+      ["status-heartbeat-interval", "Status heartbeat interval", "leave", "network", "How often the server sends status updates to programs connected through the management server. 0 turns it off.", "Seconds. Normally: 0"],
+      ["enable-jmx-monitoring", "Enable JMX monitoring", "leave", "network", "Lets Java performance tools read the server's statistics.", "On or off. Normally: off"],
+      ["resource-pack", "Resource pack", "app", "packs", "The download link for the resource pack players get. The app fills this in when you choose a pack on the Packs tab.", "Set on the Packs tab"],
+      ["resource-pack-sha1", "Resource pack SHA-1", "app", "packs", "A fingerprint of the resource pack, so players' games can check the download. The app fills it in.", "Set on the Packs tab"],
+      ["require-resource-pack", "Require resource pack", "some", "packs", "Disconnects players who refuse the server's resource pack. Also on the Packs tab as “Players must accept the pack”.", "On or off. Normally: off"],
+      ["resource-pack-prompt", "Resource pack prompt", "some", "packs", "An optional message shown when players are asked to download the pack, like a reason to say yes.", "Text. Normally: empty"],
+      ["resource-pack-id", "Resource pack ID", "leave", "packs", "A unique ID for the pack. Leave it empty and the game works one out.", "Normally: empty"],
+      ["chat-spam-threshold-seconds", "Chat spam threshold", "leave", "chat", "Spam protection: how quickly players may send chat messages before they're kicked for spamming.", "Seconds"],
+      ["command-spam-threshold-seconds", "Command spam threshold", "leave", "chat", "The same spam protection, for commands.", "Seconds"],
+      ["text-filtering-config", "Text filtering config", "leave", "chat", "Settings for a chat filter service. Not used on normal servers.", "Normally: empty"],
+      ["text-filtering-version", "Text filtering version", "leave", "chat", "Which version of that chat filter service to use. Not used on normal servers.", "Normally: 0"],
+      ["pvp", "PvP", "some", "old", "Whether players can hurt each other. In newer versions this is a game rule instead: send <code>gamerule pvp false</code> on the Console tab to turn it off.", "On or off. Normally: on"],
+      ["allow-nether", "Allow Nether", "some", "old", "Whether players can travel to the Nether. In newer versions this is a game rule instead.", "On or off. Normally: on"],
+      ["spawn-monsters", "Spawn monsters", "some", "old", "Whether hostile mobs appear. In newer versions this is a game rule instead.", "On or off. Normally: on"],
+      ["spawn-animals / spawn-npcs", "Spawn animals / villagers", "some", "old", "Whether animals and villagers appear. Removed in newer versions.", "On or off. Normally: on"],
+      ["enable-command-block", "Enable command blocks", "some", "old", "Whether command blocks work. In newer versions this is a game rule instead.", "On or off. Normally: off"],
+    ],
+    bedrock: [
+      ["server-name", "Server name", "pop", "players", "Your server's name, shown in the server list and on the LAN games list.", "Any text without a semicolon. Normally: Dedicated Server"],
+      ["gamemode", "Game mode", "pop", "players", "The game mode new players start in.", "survival, creative or adventure. Normally: survival"],
+      ["difficulty", "Difficulty", "pop", "players", "How tough the world is. Peaceful has no monsters.", "peaceful, easy, normal or hard. Normally: easy"],
+      ["max-players", "Max players", "pop", "players", "How many people can be online at the same time.", "A number. Normally: 10"],
+      ["allow-cheats", "Allow cheats", "pop", "players", "Lets operators use commands in the game, like changing the time or giving items.", "On or off. Normally: off"],
+      ["default-player-permission-level", "Default player permission level", "pop", "players", "What new players are allowed to do. <b>Visitor</b>: look around only. <b>Member</b>: play normally. <b>Operator</b>: admin powers (only for a server just for people you trust).", "visitor, member or operator. Normally: member"],
+      ["force-gamemode", "Force game mode", "some", "players", "Makes the game mode setting above win, even if it was changed after the world was created. Turn on if changing the game mode doesn't seem to work.", "On or off. Normally: off"],
+      ["player-idle-timeout", "Idle kick timeout", "some", "players", "Kicks players who haven't done anything for this many minutes. 0 means never.", "Minutes. Normally: 30"],
+      ["level-name", "World name", "pop", "world", "The name of the world's folder (inside the <code>worlds</code> folder). Type a new name to start a brand-new world; type the old name to go back to it.", "A folder name. Normally: Bedrock level"],
+      ["level-seed", "World seed", "pop", "world", "The “recipe” for a new world. The same seed always makes the same landscape. Only used when a new world is created.", "Any text or number. Empty = random"],
+      ["online-mode", "Online mode", "pop", "safety", "Checks that every player is signed in with a Microsoft (Xbox) account. <b>Keep it on.</b> Players joining over the internet always need to be signed in anyway.", "On or off. Normally: on"],
+      ["allow-list", "Allowlist", "pop", "safety", "When on, only players on your list can join. Add friends with the <i>allowlist add</i> command on the Console tab. The best way to keep strangers out.", "On or off. Normally: off"],
+      ["chat-restriction", "Chat restriction", "some", "safety", "Limits chat. <b>None</b>: normal chat. <b>Dropped</b>: messages aren't delivered, and players are told chat is off. <b>Disabled</b>: the chat box is hidden for everyone except operators.", "None, Dropped or Disabled. Normally: None"],
+      ["disable-custom-skins", "Disable custom skins", "some", "safety", "Blocks player skins that weren't made in the game or bought in the Marketplace. Useful for a family-friendly server.", "On or off. Normally: off"],
+      ["disable-player-interaction", "Disable player interaction", "leave", "safety", "Tells players' games to ignore other players when interacting with the world.", "On or off. Normally: off"],
+      ["disable-persona", "Disable persona", "leave", "safety", "For Mojang's own use only.", "Normally: off"],
+      ["view-distance", "View distance", "pop", "perf", "How far players can see, in chunks (blocks of 16×16). Lower it if the server is slow (laggy).", "5 or more. Normally: 32"],
+      ["tick-distance", "Tick distance", "some", "perf", "How far from players the world is “alive”: crops grow, mobs move and farms run. Higher values make farms work further away but use more power.", "4 to 12. Normally: 4"],
+      ["max-threads", "Max threads", "leave", "perf", "How many processor cores the server may use. 0 means as many as possible.", "Normally: 8"],
+      ["client-side-chunk-generation-enabled", "Client-side chunk generation", "leave", "perf", "Lets players' devices draw faraway land themselves, which takes work off the server.", "On or off. Normally: on"],
+      ["server-build-radius-ratio", "Server build radius ratio", "leave", "perf", "How much of the faraway land the server prepares versus the players' devices. Disabled lets the server decide.", "Disabled, or 0.0 to 1.0. Normally: Disabled"],
+      ["compression-threshold", "Compression threshold", "leave", "perf", "How big a network message must be before it gets squeezed smaller.", "0 to 65535. Normally: 1"],
+      ["compression-algorithm", "Compression algorithm", "leave", "perf", "How network messages are squeezed.", "zlib or snappy. Normally: zlib"],
+      ["persistent-ticking-area-max-count", "Persistent ticking area max count", "leave", "perf", "The most always-loaded areas (made with the tickingarea command) the world may have.", "Normally: 10"],
+      ["persistent-ticking-area-max-chunks", "Persistent ticking area max chunks", "leave", "perf", "The biggest size of one always-loaded area, in chunks.", "Normally: 100"],
+      ["transient-ticking-area-max-chunks", "Transient ticking area max chunks", "leave", "perf", "A size limit for the temporary loaded areas that add-ons can make.", "Normally: 300"],
+      ["server-port", "Server port", "pop", "network", "The “door number” players connect to (IPv4). Only change it if you run two Bedrock servers at once: each needs its own port.", "1 to 65535. Normally: 19132"],
+      ["server-portv6", "Server port (IPv6)", "some", "network", "The same, for newer IPv6 internet connections. Also needs to be different for a second Bedrock server.", "1 to 65535. Normally: 19133"],
+      ["enable-lan-visibility", "Enable LAN visibility", "some", "network", "Shows the server under <b>Friends → LAN Games</b> for players on your network. If you run two Bedrock servers on one computer, turning this off can avoid port clashes.", "On or off. Normally: on"],
+      ["transport", "Transport", "leave", "network", "Which networking method the server uses: the newer nethernet or the older raknet.", "Normally: nethernet"],
+      ["server-udp-ports", "Server UDP ports", "leave", "network", "Which network ports players' games use for the newer nethernet method.", "Normally: 19132"],
+      ["texturepack-required", "Texture pack required", "some", "packs", "Players must accept the world's resource packs to join. Also on the Packs tab as “Players must accept resource packs”.", "On or off. Normally: off"],
+      ["server-authoritative-movement-strict", "Strict movement checks", "leave", "cheat", "Checks players' movement more strictly to catch cheaters. Players with slow connections may get pulled back more often.", "On or off. Normally: off"],
+      ["server-authoritative-dismount-strict", "Strict dismount checks", "leave", "cheat", "Checks more strictly where players end up when getting off a horse, boat or minecart.", "On or off. Normally: off"],
+      ["server-authoritative-entity-interactions-strict", "Strict entity interaction checks", "leave", "cheat", "Checks more strictly when players use or hit mobs and other players.", "On or off. Normally: off"],
+      ["server-authoritative-entity-attack-request-validation", "Attack request validation", "leave", "cheat", "Checks that each attack matches the item the player is holding. Observe only watches; enforce blocks bad attacks.", "disabled, observe or enforce. Normally: disabled"],
+      ["server-authoritative-entity-attack-range-validation", "Attack range validation", "leave", "cheat", "Checks that players aren't hitting things from too far away.", "disabled, observe or enforce. Normally: disabled"],
+      ["server-authoritative-entity-attack-range-tolerance", "Attack range tolerance", "leave", "cheat", "How many extra blocks of reach the range check allows.", "Normally: 0.5"],
+      ["player-position-acceptance-threshold", "Player position acceptance threshold", "leave", "cheat", "How much a player's position may differ between their game and the server before it's corrected. Higher values allow more cheating.", "Normally: 0.5"],
+      ["player-movement-action-direction-threshold", "Player movement action direction threshold", "leave", "cheat", "How closely players' attacks must match where they're looking. 1 = exactly.", "0 to 1. Normally: 0.85"],
+      ["server-authoritative-block-breaking-pick-range-scalar", "Block breaking pick range", "leave", "cheat", "Checks that players aren't breaking blocks from too far away.", "Normally: 1.5"],
+      ["content-log-console-output-enabled", "Content log console output", "some", "logs", "Shows errors from add-ons and packs on the Console tab. <b>Very handy when an add-on doesn't work.</b> Turn it off again afterwards.", "On or off. Normally: off"],
+      ["content-log-file-enabled", "Content log file", "leave", "logs", "Writes those add-on errors to a file too.", "On or off. Normally: off"],
+      ["content-log-level", "Content log level", "leave", "logs", "How much detail the add-on log includes.", "error, warning, info or verbose. Normally: info"],
+      ["block-network-ids-are-hashes", "Block network IDs are hashes", "leave", "logs", "A technical way of naming blocks over the network. Needed for some add-ons with custom blocks.", "On or off. Normally: on"],
+      ["allow-outbound-script-debugging", "Allow outbound script debugging", "leave", "logs", "For add-on makers testing their scripts. Not needed to play.", "On or off. Normally: off"],
+      ["allow-inbound-script-debugging", "Allow inbound script debugging", "leave", "logs", "For add-on makers testing their scripts. Not needed to play.", "On or off. Normally: off"],
+      ["script-debugger-auto-attach", "Script debugger auto attach", "leave", "logs", "For add-on makers testing their scripts. Not needed to play.", "disabled, connect or listen. Normally: disabled"],
+    ],
+  };
+  const LEVEL_BADGE = { pop: "⭐ Popular", some: "Sometimes", leave: "🔒 Leave as is", app: "🤖 The app sets this" };
+  $$(".set-list").forEach(list => {
+    const items = SETTINGS[list.dataset.ed];
+    Object.keys(GROUPS).forEach(g => {
+      const rows = items.filter(it => it[3] === g);
+      if (!rows.length) return;
+      const det = document.createElement("details");
+      det.className = "set-group"; det.open = true;
+      det.innerHTML = `<summary>${GROUPS[g]}<span class="count"></span></summary><div></div>`;
+      rows.forEach(([key, label, lvl, , desc, vals]) => {
+        const el = document.createElement("div");
+        el.className = "setting " + lvl; el.dataset.lvl = lvl;
+        el.innerHTML = `<div class="set-head"><b>${label}</b><code>${key}</code><span class="badge ${lvl}">${LEVEL_BADGE[lvl]}</span></div>`
+          + `<p>${desc}</p>` + (vals ? `<div class="vals">${vals}</div>` : "");
+        det.lastElementChild.append(el);
+      });
+      list.append(det);
+    });
+    const none = document.createElement("p");
+    none.className = "set-none"; none.textContent = "No settings here match.";
+    list.append(none);
+  });
+
+  /* show/hide settings by level, the box above the list, and the main search */
+  const LEVELS = { pop: ["pop"], some: ["pop", "some", "app"], all: ["pop", "some", "leave", "app"] };
+  let setLevel = store.get("setlevel", "pop");
+  function refreshSettings() {
+    const local = $("#set-q").value.trim().toLowerCase();
+    const global = ($("#q") ? $("#q").value : "").trim().toLowerCase();
+    let any = false;
+    $$(".set-group").forEach(g => {
+      let n = 0;
+      $$(".setting", g).forEach(el => {
+        const text = el.textContent.toLowerCase();
+        // a search finds a setting even when the level buttons would hide it
+        const show = global ? text.includes(global) && (!local || text.includes(local))
+          : local ? text.includes(local) : LEVELS[setLevel].includes(el.dataset.lvl);
+        el.classList.toggle("hide", !show);
+        if (show) n++;
+      });
+      g.classList.toggle("hide", !n);
+      $(".count", g).textContent = `(${n})`;
+      if (n && getComputedStyle(g.closest(".ed")).display !== "none") any = true;
+    });
+    $$(".set-list").forEach(list => {
+      $(".set-none", list).style.display = $$(".set-group:not(.hide)", list).length ? "none" : "block";
+    });
+    $("#set-empty").style.display = any ? "none" : "block";
+  }
+  $$("#all-settings .seg button").forEach(b => {
+    b.setAttribute("aria-pressed", b.dataset.lvl === setLevel);
+    b.onclick = () => {
+      setLevel = b.dataset.lvl; store.set("setlevel", setLevel);
+      $$("#all-settings .seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+      refreshSettings();
+    };
+  });
+  $("#set-q").oninput = refreshSettings;
+
   const sections = $$("main section.panel");
 
   /* ---- table of contents + highlight of the section you're reading ---- */
@@ -687,11 +921,12 @@ footer .panel { display: inline-block; max-width: 900px; }
   /* ---- edition filter ---- */
   const setEdition = ed => {
     document.body.dataset.edition = ed;
-    $$(".seg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.ed === ed));
+    $$(".seg button[data-ed]").forEach(b => b.setAttribute("aria-pressed", b.dataset.ed === ed));
     store.set("edition", ed);
     updateXP();
+    refreshSettings();
   };
-  $$(".seg button").forEach(b => b.onclick = () => setEdition(b.dataset.ed));
+  $$(".seg button[data-ed]").forEach(b => b.onclick = () => setEdition(b.dataset.ed));
 
   /* ---- quests: saved ticks and XP bars ---- */
   function updateXP() {
@@ -757,6 +992,7 @@ footer .panel { display: inline-block; max-width: 900px; }
         }
       });
       $("#no-results").style.display = shown ? "none" : "block";
+      refreshSettings();
     }, 150);
   };
 
