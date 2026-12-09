@@ -1,0 +1,606 @@
+"""Scheduled messages, scheduled restarts and backups.
+
+Message templates are shared by all servers (AppConfig.data["templates"]). Each server's own
+plan lives in its config under "schedule":
+
+    {"messages": [{"id", "template", "every", "unit", "enabled", "only_players", "last"}],
+     "restart":  {"enabled", "mode": "interval"|"daily", "every", "unit", "times": ["04:00"],
+                  "warn": [30, 10, 5, 1], "warn_template", "countdown", "countdown_template",
+                  "do_restart"},
+     "backup":   {"world", "config"}}
+
+and its backup folder and how many automatic backups to keep are "backup_dir" and "backup_keep".
+"""
+
+import fnmatch
+import io
+import gzip
+import json
+import math
+import os
+import re
+import shutil
+import tarfile
+import time
+import uuid
+import zlib
+from datetime import datetime, timedelta
+
+import core
+from core import State
+
+# --------------------------------------------------------------------------
+# Chat formatting
+# --------------------------------------------------------------------------
+
+# name, § code, colour, friendly name
+COLORS = [
+    ("black", "0", "#000000", "Black"), ("dark_blue", "1", "#0000AA", "Dark blue"),
+    ("dark_green", "2", "#00AA00", "Dark green"), ("dark_aqua", "3", "#00AAAA", "Dark aqua"),
+    ("dark_red", "4", "#AA0000", "Dark red"), ("dark_purple", "5", "#AA00AA", "Purple"),
+    ("gold", "6", "#FFAA00", "Gold"), ("gray", "7", "#AAAAAA", "Gray"),
+    ("dark_gray", "8", "#555555", "Dark gray"), ("blue", "9", "#5555FF", "Blue"),
+    ("green", "a", "#55FF55", "Green"), ("aqua", "b", "#55FFFF", "Aqua"),
+    ("red", "c", "#FF5555", "Red"), ("light_purple", "d", "#FF55FF", "Pink"),
+    ("yellow", "e", "#FFFF55", "Yellow"), ("white", "f", "#FFFFFF", "White"),
+]
+COLOR = {c[0]: c for c in COLORS}
+STYLES = ["bold", "italic", "underlined", "strikethrough", "obfuscated"]
+BEDROCK_STYLE = {"bold": "l", "italic": "o", "obfuscated": "k"}   # Bedrock has no underline/strikethrough
+SHOW = [("chat", "Chat message"), ("title", "Big title on screen"), ("actionbar", "Above the hotbar")]
+
+PLACEHOLDERS = [
+    ("{server}", "Server name"), ("{players}", "Players online"), ("{time}", "Time left before a restart"),
+    ("{minutes}", "Minutes left"), ("{seconds}", "Seconds left"), ("{clock}", "Clock time (e.g. 18:30)"),
+]
+
+EMOJI = re.compile("[\U00010000-\U0010FFFF☀-➿️‍]")
+
+
+def clean_text(s):
+    """Minecraft can't show emoji: drop them."""
+    return EMOJI.sub("", s)
+
+
+def fill(runs, values):
+    """Put values into the placeholders of every run."""
+    out = []
+    for r in runs:
+        t = r.get("text", "")
+        for k, v in values.items():
+            t = t.replace("{" + k + "}", str(v))
+        if t:
+            out.append(dict(r, text=clean_text(t)))
+    return out
+
+
+def plain(runs):
+    return "".join(r.get("text", "") for r in runs)
+
+
+def java_component(runs):
+    """A text component for tellraw/title. JSON that is also valid SNBT (Java 1.21.5+)."""
+    extra = []
+    for r in runs:
+        part = {"text": r["text"]}
+        if r.get("color") in COLOR:
+            part["color"] = r["color"]
+        for s in STYLES:
+            if r.get(s):
+                part[s] = True
+        extra.append(part)
+    return json.dumps({"text": "", "extra": extra}, ensure_ascii=False)
+
+
+def bedrock_text(runs):
+    out = []
+    for r in runs:
+        codes = "§r"
+        if r.get("color") in COLOR:
+            codes += "§" + COLOR[r["color"]][1]
+        for s, code in BEDROCK_STYLE.items():
+            if r.get(s):
+                codes += "§" + code
+        out.append(codes + r["text"])
+    return "".join(out)
+
+
+def command_for(edition, show, runs):
+    """The server command that shows these runs to every player."""
+    if edition == "java":
+        comp = java_component(runs)
+        return f"tellraw @a {comp}" if show == "chat" else f"title @a {show} {comp}"
+    raw = json.dumps({"rawtext": [{"text": bedrock_text(runs)}]}, ensure_ascii=False)
+    return f"tellraw @a {raw}" if show == "chat" else f"titleraw @a {show} {raw}"
+
+
+def markup(runs, limit=None):
+    """Pango markup, for showing a template in the app."""
+    from gi.repository import GLib
+    out, n = [], 0
+    for r in runs:
+        t = r.get("text", "")
+        if limit is not None:
+            t = t[:max(limit - n, 0)]
+            n += len(t)
+        t = GLib.markup_escape_text(t.replace("\n", " ⏎ "))
+        if r.get("bold"):
+            t = f"<b>{t}</b>"
+        if r.get("italic"):
+            t = f"<i>{t}</i>"
+        if r.get("underlined"):
+            t = f"<u>{t}</u>"
+        if r.get("strikethrough"):
+            t = f"<s>{t}</s>"
+        if r.get("color") in COLOR:
+            t = f'<span foreground="{COLOR[r["color"]][2]}">{t}</span>'
+        out.append(t)
+    return "".join(out)
+
+
+def default_templates():
+    return [
+        {"id": "restart-warning", "name": "Restart warning", "show": "chat", "runs": [
+            {"text": "[Server] ", "color": "gold", "bold": True},
+            {"text": "Restarting in ", "color": "yellow"},
+            {"text": "{time}", "color": "red", "bold": True},
+            {"text": ". Please find a safe spot!", "color": "yellow"}]},
+        {"id": "restart-countdown", "name": "Restart countdown", "show": "chat", "runs": [
+            {"text": "Restarting in ", "color": "red"},
+            {"text": "{seconds}", "color": "red", "bold": True},
+            {"text": "…", "color": "red"}]},
+        {"id": "welcome", "name": "Thanks for playing", "show": "chat", "runs": [
+            {"text": "Thanks for playing on ", "color": "aqua"},
+            {"text": "{server}", "color": "green", "bold": True},
+            {"text": "! Have fun and be kind.", "color": "aqua"}]},
+    ]
+
+
+def new_id():
+    return uuid.uuid4().hex[:10]
+
+
+# --------------------------------------------------------------------------
+# Time
+# --------------------------------------------------------------------------
+
+UNITS = [("minutes", 60), ("hours", 3600), ("days", 86400)]
+UNIT_SECONDS = dict(UNITS)
+
+
+def every_seconds(item):
+    return max(1, int(item.get("every", 1))) * UNIT_SECONDS.get(item.get("unit", "minutes"), 60)
+
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def say_time(sec):
+    """'5 minutes', '1 hour 30 minutes', '45 seconds' (for {time})."""
+    sec = max(0, int(round(sec)))
+    if sec < 60:
+        return plural(sec, "second")
+    minutes = math.ceil(sec / 60) if sec % 60 > 5 else sec // 60
+    h, m = divmod(minutes, 60)
+    if h and m:
+        return f"{plural(h, 'hour')} {plural(m, 'minute')}"
+    return plural(h, "hour") if h else plural(m, "minute")
+
+
+def describe_every(item):
+    n = max(1, int(item.get("every", 1)))
+    unit = item.get("unit", "minutes")
+    return "Every " + (unit[:-1] if n == 1 else f"{n} {unit}")
+
+
+def parse_times(text):
+    """'4:00, 16:30' -> ['04:00', '16:30'] (raises ValueError on a bad time)."""
+    out = []
+    for part in re.split(r"[,\s]+", text.strip()):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d{1,2})[:.]?(\d{2})?", part)
+        if not m or int(m.group(1)) > 23 or int(m.group(2) or 0) > 59:
+            raise ValueError(part)
+        out.append(f"{int(m.group(1)):02d}:{int(m.group(2) or 0):02d}")
+    return sorted(set(out))
+
+
+def parse_minutes(text):
+    """'30, 10, 5, 1' -> [30, 10, 5, 1]."""
+    out = set()
+    for part in re.split(r"[,\s]+", text.strip()):
+        if part:
+            v = int(part)
+            if v <= 0 or v > 24 * 60:
+                raise ValueError(part)
+            out.add(v)
+    return sorted(out, reverse=True)
+
+
+def next_daily(times, after):
+    """The first of the daily clock times strictly after `after` (epoch seconds)."""
+    base = datetime.fromtimestamp(after)
+    best = None
+    for day in range(0, 3):
+        d = base.date() + timedelta(days=day)
+        for t in times:
+            h, m = map(int, t.split(":"))
+            ts = datetime(d.year, d.month, d.day, h, m).timestamp()
+            if ts > after and (best is None or ts < best):
+                best = ts
+        if best:
+            return best
+    return None
+
+
+def default_restart():
+    return {"enabled": False, "mode": "daily", "every": 12, "unit": "hours", "times": ["04:00"],
+            "warn": [15, 5, 1], "warn_template": "restart-warning", "countdown": True,
+            "countdown_template": "restart-countdown", "do_restart": True}
+
+
+def plan(cfg):
+    """The server's schedule settings, with defaults filled in."""
+    s = cfg.setdefault("schedule", {})
+    s.setdefault("messages", [])
+    r = s.setdefault("restart", {})
+    for k, v in default_restart().items():
+        r.setdefault(k, v)
+    b = s.setdefault("backup", {})
+    b.setdefault("world", True)
+    b.setdefault("config", True)
+    return s
+
+
+# --------------------------------------------------------------------------
+# Backups
+# --------------------------------------------------------------------------
+
+CONFIG_FILES = {
+    "java": ["server.properties", "ops.json", "whitelist.json", "banned-players.json", "banned-ips.json",
+             "eula.txt"],
+    "bedrock": ["server.properties", "allowlist.json", "permissions.json", "packetlimitconfig.json", "config"],
+}
+SETTINGS_NAME = "mc-server-manager-settings.json"
+
+
+def backup_dir(cfg):
+    return cfg.get("backup_dir") or os.path.join(cfg["dir"], "backups")
+
+
+def _safe(name):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "server"
+
+
+def _walk(path, root):
+    """(full path, name in the archive, size) of every file under path."""
+    if os.path.isfile(path):
+        yield path, os.path.relpath(path, root), os.path.getsize(path)
+        return
+    for d, _dirs, files in os.walk(path):
+        for f in files:
+            p = os.path.join(d, f)
+            if os.path.isfile(p) and not os.path.islink(p):
+                yield p, os.path.relpath(p, root), os.path.getsize(p)
+
+
+def make_backup(ctrl, world=True, config=True, auto=True, progress=None):
+    """Archive the world and/or the settings into the backup folder, check the archive, and
+    (for automatic backups) remove the oldest ones beyond the number to keep.
+    Returns a short summary. Raises RuntimeError when something goes wrong."""
+    cfg = ctrl.cfg
+    root = ctrl.directory
+    files = []
+    if world:
+        wd = ctrl.world_dir()
+        if not os.path.isdir(wd):
+            raise RuntimeError(f"World folder not found: {wd}")
+        files += list(_walk(wd, root))
+    if config:
+        for name in CONFIG_FILES[cfg["type"]]:
+            p = os.path.join(root, name)
+            if os.path.exists(p):
+                files += list(_walk(p, root))
+    if not files and not config:
+        raise RuntimeError("Nothing to back up.")
+    total = sum(f[2] for f in files)
+
+    dest_dir = backup_dir(cfg)
+    os.makedirs(dest_dir, exist_ok=True)
+    free = shutil.disk_usage(dest_dir).free
+    if free < total * 0.6 + 50 * 1048576:
+        raise RuntimeError(f"Not enough free disk space in {dest_dir}: {core.fmt_bytes(free)} free, "
+                           f"the backup needs up to {core.fmt_bytes(total)}.")
+    what = "+".join(w for w, on in (("world", world), ("settings", config)) if on)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = os.path.join(dest_dir, f"{_safe(cfg['name'])}-{'auto' if auto else 'manual'}-{what}-{stamp}.tar.gz")
+    part = dest + ".part"
+    expected = {}
+    settings = json.dumps(cfg, indent=2).encode() if config else None
+    try:
+        done = 0
+        with tarfile.open(part, "w:gz", compresslevel=6) as tar:
+            for path, arc, size in files:
+                tar.add(path, arcname=arc, recursive=False)
+                expected[arc] = os.path.getsize(path) if os.path.exists(path) else size
+                done += size
+                if progress:
+                    progress(done, total)
+            if settings is not None:
+                info = tarfile.TarInfo(SETTINGS_NAME)
+                info.size = len(settings)
+                info.mtime = time.time()
+                tar.addfile(info, io.BytesIO(settings))
+                expected[SETTINGS_NAME] = len(settings)
+        verify_backup(part, expected)
+        os.replace(part, dest)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+    removed = prune_backups(cfg) if auto else 0
+    msg = (f"Saved and checked {os.path.basename(dest)} ({len(expected)} files, "
+           f"{core.fmt_bytes(os.path.getsize(dest))}) in {dest_dir}.")
+    if removed:
+        msg += f" Removed {plural(removed, 'older automatic backup')}."
+    return msg
+
+
+def verify_backup(path, expected):
+    """Read the whole archive back: every file must be there, the right size, and readable
+    (gzip checks its checksum as it's read)."""
+    seen = {}
+    try:
+        with gzip.open(path, "rb") as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
+            for m in tar:
+                if not m.isfile():
+                    continue
+                f = tar.extractfile(m)
+                n = 0
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                if n != m.size:
+                    raise RuntimeError(f"{m.name} is damaged in the archive")
+                seen[m.name] = m.size
+            # read to the very end, so gzip checks the archive's checksum
+            while gz.read(1 << 20):
+                pass
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+        raise RuntimeError(f"The backup archive could not be read back: {e}")
+    missing = [n for n in expected if n not in seen]
+    wrong = [n for n in expected if n in seen and seen[n] != expected[n]]
+    if missing or wrong:
+        raise RuntimeError(f"The backup didn't check out: {len(missing)} missing and "
+                           f"{len(wrong)} wrong-sized files (e.g. {(missing + wrong)[0]})")
+    return len(seen)
+
+
+def prune_backups(cfg):
+    keep = int(cfg.get("backup_keep", 10))
+    if keep <= 0:
+        return 0
+    d = backup_dir(cfg)
+    pattern = f"{_safe(cfg['name'])}-auto-*.tar.gz"
+    try:
+        mine = [os.path.join(d, f) for f in os.listdir(d) if fnmatch.fnmatch(f, pattern)]
+    except OSError:
+        return 0
+    mine.sort(key=os.path.getmtime, reverse=True)
+    removed = 0
+    for old in mine[keep:]:
+        try:
+            os.remove(old)
+            removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+# --------------------------------------------------------------------------
+# The scheduler
+# --------------------------------------------------------------------------
+
+class _ServerState:
+    def __init__(self):
+        self.target = None        # epoch time of the coming restart
+        self.key = None           # settings the target was worked out from
+        self.manual = False       # started with "Restart with countdown"
+        self.warned = set()
+        self.counted = set()
+        self.last_fire = 0.0
+
+
+class Scheduler:
+    """Called a few times a second. Sends due messages and runs restart countdowns.
+
+    templates() returns the shared template list; save() stores the config;
+    restart(ctrl) is called when a restart's time is up."""
+
+    def __init__(self, templates, save, restart, notify=None):
+        self.templates, self.save, self.restart_cb = templates, save, restart
+        self.notify = notify or (lambda ctrl, text: None)
+        self.state = {}
+
+    def _st(self, ctrl):
+        return self.state.setdefault(ctrl.cfg["id"], _ServerState())
+
+    def template(self, tid):
+        for t in self.templates():
+            if t["id"] == tid:
+                return t
+        return None
+
+    # ---- sending -----------------------------------------------------------
+    def values(self, ctrl, left=None):
+        v = {"server": ctrl.cfg.get("name", ""), "players": len(ctrl.players),
+             "clock": datetime.now().strftime("%H:%M")}
+        if left is not None:
+            v.update(time=say_time(left), minutes=max(0, math.ceil(left / 60)), seconds=max(0, round(left)))
+        return v
+
+    def send(self, ctrl, template, left=None, quiet=False, force=False):
+        """Show a template to everyone on the server. Returns False if it couldn't be sent.
+        With nobody online there's no one to show it to (and the server would only answer
+        "No player was found"), so it is just noted in the console, unless force is set."""
+        if not template or ctrl.proc is None:
+            return False
+        runs = fill(template.get("runs", []), self.values(ctrl, left))
+        if not runs:
+            return False
+        if not ctrl.players and not force:
+            if not quiet:
+                ctrl.log(f"[Schedule] “{template.get('name', '')}” not sent, nobody is online: {plain(runs)}", "sys")
+            return False
+        cmd = command_for(ctrl.cfg["type"], template.get("show", "chat"), runs)
+        if not ctrl.send(cmd, echo=False):
+            return False
+        if not quiet:
+            ctrl.log(f"[Schedule] Sent “{template.get('name', '')}”: {plain(runs)}", "sys")
+        return True
+
+    # ---- restart countdown ----------------------------------------------------
+    def _restart_key(self, ctrl, r):
+        return json.dumps([r.get(k) for k in ("enabled", "mode", "every", "unit", "times")] + [ctrl.started_at])
+
+    def next_restart(self, ctrl, now=None):
+        """When the next restart would be, or None."""
+        now = time.time() if now is None else now
+        st = self._st(ctrl)
+        if st.target and st.manual:
+            return st.target
+        r = plan(ctrl.cfg)["restart"]
+        if not r["enabled"] or not ctrl.started_at:
+            return None
+        if r["mode"] == "interval":
+            t = max(ctrl.started_at, st.last_fire) + every_seconds(r)
+            lead = max(r.get("warn") or [1]) * 60 + 15
+            return max(t, now + lead)   # always leave time for the warnings
+        times = r.get("times") or []
+        if not times:
+            return None
+        # not within 5 minutes of the server starting
+        return next_daily(times, max(now, ctrl.started_at + 300, st.last_fire + 1))
+
+    def start_countdown(self, ctrl, minutes):
+        st = self._st(ctrl)
+        st.target = time.time() + minutes * 60
+        st.manual = True
+        st.warned, st.counted = set(), set()
+        st.key = None
+        self._warn_now(ctrl, st, st.target - time.time())
+
+    def cancel(self, ctrl, tell_players=True):
+        st = self._st(ctrl)
+        if st.target is None:
+            return
+        st.last_fire = st.target       # the schedule carries on from here
+        st.target, st.manual, st.key = None, False, None
+        st.warned, st.counted = set(), set()
+        if tell_players and ctrl.proc is not None:
+            self.send(ctrl, {"name": "Restart cancelled", "show": "chat",
+                             "runs": [{"text": "The restart has been cancelled.", "color": "green"}]})
+
+    def countdown_left(self, ctrl):
+        """Seconds until a restart that is being warned about now, else None."""
+        st = self._st(ctrl)
+        if st.target is None or ctrl.state != State.RUNNING:
+            return None
+        r = plan(ctrl.cfg)["restart"]
+        warn = max(r.get("warn") or [0]) * 60
+        left = st.target - time.time()
+        return left if st.manual or left <= max(warn, 10 if r.get("countdown") else 0) else None
+
+    def _warn_now(self, ctrl, st, left):
+        r = plan(ctrl.cfg)["restart"]
+        marks = [m for m in r.get("warn", []) if left <= m * 60 + 1]
+        if marks:
+            st.warned.update(marks)
+        if left > 10:
+            self.send(ctrl, self.template(r.get("warn_template")), left)
+
+    def _tick_restart(self, ctrl, now):
+        st = self._st(ctrl)
+        if ctrl.state != State.RUNNING:
+            # stopped (or restarting) by hand: any countdown is off
+            st.target, st.key, st.manual = None, None, False
+            st.warned, st.counted = set(), set()
+            return
+        r = plan(ctrl.cfg)["restart"]
+        if not st.manual:
+            key = self._restart_key(ctrl, r)
+            if key != st.key or st.target is None:
+                st.key = key
+                st.target = self.next_restart(ctrl, now)
+                st.warned, st.counted = set(), set()
+                if st.target is None:
+                    return
+                left = st.target - now
+                # already inside the warning time (e.g. just switched on): mark what has passed
+                passed = [m for m in r.get("warn", []) if left <= m * 60]
+                st.warned.update(passed)
+                if passed and left > 10:
+                    self.send(ctrl, self.template(r.get("warn_template")), left)
+            if st.target is None:
+                return
+        left = st.target - now
+        crossed = [m for m in r.get("warn", []) if left <= m * 60 and m not in st.warned]
+        if crossed:
+            st.warned.update(crossed)
+            if left > 10:
+                self.send(ctrl, self.template(r.get("warn_template")), min(crossed) * 60
+                          if abs(left - min(crossed) * 60) < 3 else left)
+        if r.get("countdown") and 0 < left <= 10.2:
+            s = max(1, math.ceil(left - 0.2))
+            if s not in st.counted:
+                st.counted.update(range(s, 11))
+                tpl = self.template(r.get("countdown_template"))
+                self.send(ctrl, tpl, s, quiet=s not in (10, 1))
+        if left <= 0:
+            manual = st.manual
+            st.last_fire = st.target
+            st.target, st.manual, st.key = None, False, None
+            st.warned, st.counted = set(), set()
+            if manual or r.get("do_restart", True):
+                self.restart_cb(ctrl)
+            else:
+                ctrl.info("Scheduled restart time reached. Automatic restart is off, so the server keeps running.")
+
+    # ---- repeating messages ----------------------------------------------------
+    def _tick_messages(self, ctrl, now):
+        msgs = plan(ctrl.cfg)["messages"]
+        changed = False
+        for m in msgs:
+            if not m.get("enabled", True):
+                continue
+            if m.get("last") is None:
+                m["last"] = now
+                changed = True
+                continue
+            if now - m["last"] < every_seconds(m):
+                continue
+            # wait until the server has been up a little while
+            if ctrl.state != State.RUNNING or not ctrl.started_at or now - ctrl.started_at < 90:
+                continue
+            m["last"] = now
+            changed = True
+            if m.get("only_players", True) and not ctrl.players:
+                continue
+            self.send(ctrl, self.template(m.get("template")))
+        if changed:
+            self.save()
+
+    def tick(self, ctrls):
+        now = time.time()
+        for ctrl in ctrls:
+            try:
+                self._tick_restart(ctrl, now)
+                self._tick_messages(ctrl, now)
+            except Exception as e:   # a bad setting must never stop the app's timer
+                ctrl.info(f"Schedule problem: {e}")

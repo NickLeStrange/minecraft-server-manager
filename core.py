@@ -15,7 +15,6 @@ import re
 import shutil
 import signal
 import subprocess
-import tarfile
 import threading
 import time
 import urllib.request
@@ -539,6 +538,7 @@ class ServerController:
         self.log_lines = deque(maxlen=self.MAX_LOG)
         self._listeners = []
         self._restart_pending = False
+        self._between = None      # run between stopping and starting again (e.g. a backup)
         self._user_stop = False
         self._bedrock_list_names_next = False
         self._crash_times = deque(maxlen=5)
@@ -720,10 +720,12 @@ class ServerController:
             self.info("Force-killing server process.")
             self.proc.kill()
 
-    def restart(self):
+    def restart(self, between=None):
+        """Stop and start again. between(start) runs in between and must call start() when done."""
         if self.proc is None:
             self.start()
             return
+        self._between = between
         self._restart_pending = True
         self._set_state(State.RESTARTING)
         self.stop()
@@ -880,7 +882,11 @@ class ServerController:
         self.info(f"Server process exited (code {code}).")
         if self._restart_pending:
             self._restart_pending = False
-            self.start(restarting=True)
+            between, self._between = self._between, None
+            if between:
+                between(lambda: self.start(restarting=True))
+            else:
+                self.start(restarting=True)
             return
         self._set_state(State.STOPPED)
         if unexpected and self.cfg.get("auto_restart", True):
@@ -939,19 +945,6 @@ class ServerController:
         if self.is_java:
             return os.path.join(self.directory, name)
         return os.path.join(self.directory, "worlds", name)
-
-    def backup_world(self, progress=None):
-        src = self.world_dir()
-        if not os.path.isdir(src):
-            raise RuntimeError(f"World folder not found: {src}")
-        bdir = os.path.join(self.directory, "backups")
-        os.makedirs(bdir, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.basename(src))
-        dest = os.path.join(bdir, f"{safe}-{stamp}.tar.gz")
-        with tarfile.open(dest, "w:gz") as tar:
-            tar.add(src, arcname=os.path.basename(src))
-        return f"Saved {dest}"
 
     def update_software(self, progress, channel="release"):
         cfg = self.cfg

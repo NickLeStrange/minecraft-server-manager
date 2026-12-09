@@ -396,6 +396,58 @@ footer .panel { display: inline-block; max-width: 900px; }
     </section>
 
     <!-- ============================================================ -->
+    <section class="panel" id="schedule" data-title="⏰ Messages, restarts & backups">
+      <h2><span class="emo">⏰</span> Messages, restarts &amp; backups</h2>
+      <p>The <b>Schedule</b> tab lets the app look after your server for you: it can post messages in the chat on a timer, restart the server now and then (after warning everyone), and make a backup while it's stopped.</p>
+      <figure><img src="img/schedule.png" alt="The Schedule tab"><figcaption>The Schedule tab: repeating messages at the top, then your message templates.</figcaption></figure>
+
+      <h3>Message templates</h3>
+      <p>A <b>template</b> is a message you write once and use again. Templates are shared by all your servers. The app starts you off with three: a restart warning, a restart countdown and a “thanks for playing” message. Click <b>New</b> to make your own, or the pencil to change one.</p>
+      <figure><img src="img/template-editor.png" alt="The message template editor"><figcaption>The editor: pick colours and styles, and see roughly how the message looks in the game's chat.</figcaption></figure>
+      <table>
+        <tr><th>Button</th><th>What it does</th></tr>
+        <tr><td><b>B</b> <i>I</i> <u>U</u> <s>S</s></td><td>Bold, italic, underlined, crossed out. <span class="chip bedrock">Bedrock</span> can't show underlined or crossed-out text, so there it looks normal.</td></tr>
+        <tr><td><b>?!</b></td><td>“Scrambled” (obfuscated) letters that keep changing, like a secret code.</td></tr>
+        <tr><td><b>Colour</b></td><td>The 16 colours Minecraft chat knows.</td></tr>
+        <tr><td><b>Insert</b></td><td>Adds a <b>placeholder</b> that the app fills in when it sends the message (see below).</td></tr>
+        <tr><td>Eraser</td><td>Removes colours and styles from the selected text (or from everything).</td></tr>
+      </table>
+      <p>Select some text first and then pick a colour or style, or pick them first and then type. <b>Show it as</b> chooses where players see it: in the <b>chat</b>, as a <b>big title</b> in the middle of the screen, or <b>above the hotbar</b>. Emoji can't be shown in Minecraft, so they're left out. To try a message, start the server and click <b>Send Test</b>.</p>
+      <table>
+        <tr><th>Placeholder</th><th>Becomes</th></tr>
+        <tr><td><code>{server}</code></td><td>The server's name</td></tr>
+        <tr><td><code>{players}</code></td><td>How many players are online</td></tr>
+        <tr><td><code>{time}</code></td><td>How long until a restart, like “5 minutes”</td></tr>
+        <tr><td><code>{minutes}</code> / <code>{seconds}</code></td><td>Just the number of minutes or seconds left</td></tr>
+        <tr><td><code>{clock}</code></td><td>The time on your computer's clock, like 18:30</td></tr>
+      </table>
+
+      <h3>Repeating messages</h3>
+      <p>Click <b>Add</b> under <b>Repeating messages</b>, pick a template, and choose how often: every so many <b>minutes</b>, <b>hours</b> or <b>days</b>. Leave <b>Only when players are online</b> on, so it doesn't talk to an empty server. Use the switch to pause a message, and the paper plane to send it right now.</p>
+
+      <h3>Restarting on a schedule</h3>
+      <figure><img src="img/schedule-restart.png" alt="Scheduled restart settings"><figcaption>Scheduled restart: when to restart, when to warn players, and the 10-second countdown.</figcaption></figure>
+      <ol>
+        <li>Switch on <b>Restart on a schedule</b>.</li>
+        <li>Under <b>When</b>, pick <b>Every few hours or days</b> (counted from when the server started) or <b>Every day at set times</b>, like <code>04:00</code> or <code>04:00, 16:00</code> (24-hour clock).</li>
+        <li>In <b>Warn players</b>, type how many minutes before the restart to warn them, like <code>15, 5, 1</code>. Each warning uses the <b>Warning message</b> template.</li>
+        <li>Leave <b>Count down the last 10 seconds in chat</b> on for a “10… 9… 8…” countdown.</li>
+      </ol>
+      <p><b>Restart the server when the time is up</b> is normally on. Turn it off if you only want the warnings (for example, if you restart by hand). <b>Next restart</b> shows when it will happen. <b>Skip</b> skips just the next one, and <b>Restart with Countdown…</b> starts a countdown right now, with the same warnings. While a countdown is running, a bar at the top of the window shows the time left, with a <b>Cancel Restart</b> button. If you cancel after players were warned, they're told it's off.</p>
+      <div class="callout note"><b class="t">Nobody online?</b>If nobody is on the server, there's nobody to warn, so the app doesn't send the messages (the Console says so). The restart still happens.</div>
+
+      <h3>Backups when restarting</h3>
+      <p>When a scheduled restart (or a countdown) runs out, the app stops the server, then makes a backup while it's stopped. Under <b>Backup when restarting</b>, choose what goes in:</p>
+      <ul>
+        <li><b>The world</b>: everything your players built.</li>
+        <li><b>The server settings</b>: <code>server.properties</code>, the operators list, the whitelist or allowlist, bans and permissions, plus this app's settings for the server.</li>
+      </ul>
+      <p>The backup is packed into a single <code>.tar.gz</code> file in the <b>backup folder</b> (normally <code>backups</code> inside the server folder; click the pencil to choose another one, like a USB drive). The app then <b>reads the whole file back</b> to make sure it isn't damaged, and only then starts the server again. If something goes wrong (for example, the disk is full), the server starts anyway, so your friends can still play, and the app tells you what happened.</p>
+      <p>To save space, <b>Automatic backups to keep</b> deletes the oldest automatic backups when there are more than that number (10 at first; 0 keeps them all). Backups you make by hand are never deleted.</p>
+      <div class="callout warn"><b class="t">Keep the app running</b>Schedules only work while the app is open. To keep it going without the window in the way, switch on <b>☰ → Run in Background (System Tray)</b>. See <a href="#running">Keeping the app running in the background</a>.</div>
+    </section>
+
+    <!-- ============================================================ -->
     <section class="panel" id="settings" data-title="⚙️ Settings">
       <h2><span class="emo">⚙️</span> How the settings work</h2>
       <figure><img src="img/settings.png" alt="The Settings tab"><figcaption>The Settings tab. Use the search box to find a setting quickly.</figcaption></figure>
@@ -408,7 +460,7 @@ footer .panel { display: inline-block; max-width: 900px; }
         <tr class="ed java"><td><span class="chip java">Java</span> Maximum / Starting memory</td><td>How much RAM the server may use. More memory helps with more players, but leave plenty for your computer.</td></tr>
         <tr class="ed java"><td><span class="chip java">Java</span> Java executable</td><td>Leave it empty. The app finds Java by itself.</td></tr>
         <tr><td>Update server software</td><td>Downloads the newest official version. <b>Back up first!</b> (See <a href="#backups">Backups &amp; updates</a>.)</td></tr>
-        <tr><td>Back up world</td><td>Saves a copy of your world.</td></tr>
+        <tr><td>Back up world and settings</td><td>Saves a checked copy of your world and settings. See <a href="#backups">Backups &amp; updates</a>.</td></tr>
       </table>
       <h3>Server settings (General and Advanced)</h3>
       <p>These are the server's own settings, stored in a file called <code>server.properties</code>. They appear after the server has been started once, because that's when the file is created. Switches are on/off settings, lists offer choices, and number boxes have <b>−</b> and <b>+</b> buttons.</p>
@@ -656,7 +708,8 @@ footer .panel { display: inline-block; max-width: 900px; }
     <section class="panel" id="backups" data-title="💾 Backups & updates">
       <h2><span class="emo">💾</span> Backups &amp; updates</h2>
       <ul>
-        <li><b>Back up world</b> (Settings tab) saves a <code>.tar.gz</code> copy of your world into the <code>backups</code> folder inside the server folder. Stop the server first, so the world is fully saved. To restore one, open it with the Files app and copy the world folder back.</li>
+        <li><b>Back up world and settings</b> (Settings tab, or <b>Back up now</b> on the Schedule tab) saves a checked <code>.tar.gz</code> copy of your world and server settings into the backup folder. Stop the server first, so the world is fully saved. The app can also back up by itself when it restarts the server: see <a href="#schedule">Messages, restarts &amp; backups</a>.</li>
+        <li><b>Restoring a backup:</b> stop the server, then open the <code>.tar.gz</code> file with the Files app. Inside, things are laid out just like in the server folder, so copy the world folder (and any settings files you want back) into the server folder, replacing what's there. Then start the server.</li>
         <li><b>Update server software</b> downloads the newest version. Your world, settings and packs are kept, but you can't go back to the old version with that world, so <b>back up first</b>.</li>
         <li class="ed java"><span class="chip java">Java</span> Data packs are kept inside the world folder, so they're in your backups too.</li>
         <li><b>☰ → Open Server Folder</b> shows all the server's files.</li>

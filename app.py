@@ -19,6 +19,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa
 import completion  # noqa: E402
 import core  # noqa: E402
 import packs  # noqa: E402
+import schedule  # noqa: E402
+import schedule_ui  # noqa: E402
 import tray  # noqa: E402
 from core import State, ui  # noqa: E402
 from packs import lan_ip  # noqa: E402
@@ -1030,8 +1032,8 @@ class SettingsView(Gtk.Box):
         up.add_suffix(ub)
         g.add(up)
 
-        bk = Adw.ActionRow(title="Back up world",
-                           subtitle="Saves a .tar.gz copy of the world into the backups folder.")
+        bk = Adw.ActionRow(title="Back up world and settings",
+                           subtitle="Saves a checked .tar.gz copy into the backup folder (see the Schedule tab).")
         bb = Gtk.Button(label="Back Up", valign=Gtk.Align.CENTER)
         bb.connect("clicked", lambda *_: self.win.backup_world())
         bk.add_suffix(bb)
@@ -1799,6 +1801,11 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=APP_NAME, default_width=1150, default_height=780)
         self.cfg = core.AppConfig()
+        if "templates" not in self.cfg.data:
+            self.cfg.data["templates"] = schedule.default_templates()
+            self.cfg.save()
+        self.scheduler = schedule.Scheduler(lambda: self.cfg.data["templates"], self.cfg.save,
+                                            self._scheduled_restart)
         self.ctrls = {}       # id -> ServerController
         self.cmd_provider = completion.Provider(fallback_grammar())
         self.buffers = {}     # id -> Gtk.TextBuffer
@@ -1863,6 +1870,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.banner = Adw.Banner(button_label="Install Java…")
         self.banner.connect("button-clicked", lambda *_: self.install_java())
         tv.add_top_bar(self.banner)
+        # restart countdown banner
+        self.restart_banner = Adw.Banner(button_label="Cancel Restart")
+        self.restart_banner.connect("button-clicked", lambda *_: self._cancel_restart())
+        tv.add_top_bar(self.restart_banner)
 
         # Outer stack: empty state vs. server UI
         self.outer = Gtk.Stack()
@@ -1893,6 +1904,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(self._build_players(), "players", "Players", "system-users-symbolic")
         self.packs_view = PacksView(self)
         self.stack.add_titled_with_icon(self.packs_view, "packs", "Packs", "package-x-generic-symbolic")
+        self.schedule_view = schedule_ui.ScheduleView(self)
+        self.stack.add_titled_with_icon(self.schedule_view, "schedule", "Schedule", "alarm-symbolic")
         self.settings = SettingsView(self)
         self.stack.add_titled_with_icon(self.settings, "settings", "Settings", "emblem-system-symbolic")
         self.stack.connect("notify::visible-child-name", self._on_tab)
@@ -1906,6 +1919,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._make_ctrl(s)
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
+        GLib.timeout_add(250, self._schedule_tick)
         self.connect("map", lambda *_: self._apply_minimize_button())
         self.connect("realize", self._watch_minimized)
         Gtk.Settings.get_default().connect(
@@ -2056,6 +2070,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.ctrl = None
             self.settings.load(None)
             self.packs_view.load(None)
+            self.schedule_view.load(None)
             self.refresh_java_banner()
             return
         self.server_dd.set_visible(True)
@@ -2078,6 +2093,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.cmdbar.set_edition(self.ctrl.cfg["type"])
         self.settings.load(self.ctrl, force=True)
         self.packs_view.load(self.ctrl, force=True)
+        self.schedule_view.load(self.ctrl)
         self.refresh_status()
         self.refresh_players()
         self.refresh_java_banner()
@@ -2200,8 +2216,59 @@ class MainWindow(Adw.ApplicationWindow):
                 ctrl.sample_stats()
             self.refresh_resources()
         self._update_panel_visibility()
+        self._update_restart_banner()
+        if self.stack.get_visible_child_name() == "schedule" and self.get_visible():
+            self.schedule_view.refresh()
         self._update_tray()
         return True
+
+    # ---- schedules -----------------------------------------------------------
+    def _schedule_tick(self):
+        self.scheduler.tick(list(self.ctrls.values()))
+        return True
+
+    def _update_restart_banner(self):
+        left = self.scheduler.countdown_left(self.ctrl) if self.ctrl else None
+        if left is None:
+            self.restart_banner.set_revealed(False)
+            return
+        m, sec = divmod(max(0, int(left + 0.5)), 60)
+        self.restart_banner.set_title(f"The server restarts in {m}:{sec:02d}. Players are being warned.")
+        self.restart_banner.set_revealed(True)
+
+    def _cancel_restart(self):
+        if self.ctrl:
+            self.scheduler.cancel(self.ctrl)
+            self.restart_banner.set_revealed(False)
+            self.toast("Restart cancelled. Players were told.")
+
+    def _scheduled_restart(self, ctrl):
+        """A restart countdown has run out: stop, back up if wanted, start again."""
+        b = schedule.plan(ctrl.cfg)["backup"]
+        world, conf = b.get("world"), b.get("config")
+        ctrl.info("Restarting now, as scheduled.")
+        if not (world or conf):
+            ctrl.restart()
+            return
+
+        def between(start):
+            def done(ok, res):
+                if not ok:
+                    ctrl.info("The backup didn't work, so the server is starting again without a new backup.")
+                    self.toast(f"{ctrl.cfg['name']}: backup failed ({res}). The server started anyway.")
+                start()
+            if not ctrl.run_busy("Backing up before starting again",
+                                 lambda progress: schedule.make_backup(ctrl, world, conf, True, progress),
+                                 done):
+                start()
+        ctrl.restart(between=between)
+
+    def open_backups(self):
+        if not self.ctrl:
+            return
+        d = schedule.backup_dir(self.ctrl.cfg)
+        os.makedirs(d, exist_ok=True)
+        open_path(d)
 
     def refresh_resources(self):
         if self.ctrl and self.get_visible() and self._panel_shown:
@@ -2414,8 +2481,9 @@ class MainWindow(Adw.ApplicationWindow):
         if c.state != State.STOPPED:
             return self.toast("Stop the server before backing up, so the world is fully saved.")
         self.stack.set_visible_child_name("console")
-        c.run_busy("Backing up world", c.backup_world,
-                   lambda ok, r: self.toast("Backup saved." if ok else f"Backup failed: {r}"))
+        c.run_busy("Backing up world and settings",
+                   lambda progress: schedule.make_backup(c, True, True, auto=False, progress=progress),
+                   lambda ok, r: self.toast("Backup saved and checked." if ok else f"Backup failed: {r}"))
 
     def about(self):
         d = Adw.AboutDialog(application_name=APP_NAME, version="1.0",

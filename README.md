@@ -47,6 +47,17 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   (cached in ~/.cache/mc-server-manager/commands). Bedrock: a built-in command grammar, with
   item, block and entity names read from the server's resource files. Emoji input is off in
   command fields.
+- **Schedule tab:** message templates shared by all servers, written in an editor with the 16
+  chat colours, bold, italic, underline, strikethrough and obfuscated text, and placeholders
+  such as `{server}`, `{players}` and `{time}`. Sent as `tellraw`/`title` JSON components on Java
+  and `tellraw`/`titleraw` with § codes on Bedrock, as a chat message, title or action bar.
+  Repeating messages every N minutes, hours or days (optionally only when players are online).
+  Scheduled restarts every N minutes/hours/days or daily at set times, with warnings N minutes
+  before, a 10-second chat countdown, a cancel banner and a manual "restart with countdown".
+  When a restart's time is up the server stops, an optional backup of the world and/or settings
+  is written as a `.tar.gz`, read back in full to verify it (sizes and gzip checksum), old
+  automatic backups beyond a set number are removed, and the server starts again (also when the
+  backup fails, with a warning). Backup folder per server.
 - **Players:** a live count and list of who is online, with Op / Kick / Ban buttons.
 - **Settings:** a form for `server.properties` with switches, drop-downs and number
   fields, plus search. Comments and the layout of the file are kept, and a
