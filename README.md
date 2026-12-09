@@ -26,7 +26,8 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   minecraft.net download page uses) and accepts the EULA once you agree to it.
   You can also add a server folder you already have.
 - **Status and controls:** shows Stopped / Starting / Running / Restarting / Stopping,
-  with uptime and Start / Restart / Stop buttons. A server that crashes restarts
+  with uptime, the size of the active world (updated every few seconds while running) and
+  Start / Restart / Stop buttons. A server that crashes restarts
   on its own (at most 3 times in 10 minutes). You can turn this off.
 - **Console and commands:** live log. Pick from about 35 common commands, fill in their
   fields (a button lists online players for player fields), or type any command.

@@ -194,6 +194,38 @@ def write_eula(directory):
         f.write("eula=true\n")
 
 
+def folder_size(path):
+    """Total size in bytes of every file under path (links are not followed)."""
+    total = 0
+    stack = [path]
+    while stack:
+        try:
+            it = os.scandir(stack.pop())
+        except OSError:
+            continue  # vanished or unreadable while the server writes
+        with it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif e.is_file(follow_symlinks=False):
+                        total += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    pass
+    return total
+
+
+def fmt_bytes(n):
+    """1 KiB = 1024 bytes. Shows KiB, then MiB, then GiB (and TiB) as the size grows."""
+    if n < 1024:
+        return f"{n} B"
+    for unit in ("KiB", "MiB", "GiB", "TiB"):
+        n /= 1024
+        shown = f"{n:.0f}" if n >= 99.95 else f"{n:.1f}"
+        if float(shown) < 1024 or unit == "TiB":  # 1023.97 MiB shows as 1.0 GiB, not 1024 MiB
+            return f"{shown} {unit}"
+
+
 def eula_accepted(directory):
     try:
         with open(os.path.join(directory, "eula.txt")) as f:

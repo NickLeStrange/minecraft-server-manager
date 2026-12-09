@@ -1338,6 +1338,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._scroll_pending = False
         self._quitting = False
         self._settings_dirty = False
+        self._size_busy = False   # a world size scan is running
+        self._size_next = 0.0     # when to scan again
 
         self.toasts = Adw.ToastOverlay()
         tv = Adw.ToolbarView()
@@ -1457,6 +1459,17 @@ class MainWindow(Adw.ApplicationWindow):
         ubox.append(ul)
         card.append(ubox)
 
+        sbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        self.size_lbl = Gtk.Label(label="—", width_chars=9)
+        self.size_lbl.add_css_class("title-3")
+        sl = Gtk.Label(label="world size")
+        sl.add_css_class("dim-label")
+        sl.add_css_class("caption")
+        sbox.append(self.size_lbl)
+        sbox.append(sl)
+        self.size_box = sbox
+        card.append(sbox)
+
         btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         self.start_btn = self._btn("Start", "media-playback-start-symbolic", "suggested-action",
                                    lambda *_: self.ctrl and self.ctrl.start())
@@ -1569,6 +1582,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.refresh_players()
         self.refresh_java_banner()
         self._scroll_end()
+        self.size_lbl.set_text("—")
+        self.refresh_world_size()
 
     def add_server(self, cfg):
         self.cfg.servers.append(cfg)
@@ -1676,7 +1691,45 @@ class MainWindow(Adw.ApplicationWindow):
             self.uptime_lbl.set_text(fmt_duration(time.time() - c.started_at))
         else:
             self.uptime_lbl.set_text("—")
+        if time.time() >= self._size_next:
+            self.refresh_world_size()
         return True
+
+    def refresh_world_size(self):
+        """Measure the active world folder in the background and show the result.
+
+        Rescanned every 5 seconds while the server runs (the world grows as
+        players explore) and every 30 seconds otherwise.
+        """
+        c = self.ctrl
+        if not c or self._size_busy:
+            return
+        self._size_busy = True
+        world = c.world_dir()
+
+        def scan():
+            return os.path.isdir(world), core.folder_size(world)
+
+        def done(res):
+            self._size_busy = False
+            self._size_next = time.time() + (5 if c.is_active() else 30)
+            if c is not self.ctrl:
+                self._size_next = 0  # the user switched servers meanwhile: measure the new one now
+                return
+            exists, size = res
+            name = os.path.basename(world)
+            if exists:
+                self.size_lbl.set_text(core.fmt_bytes(size))
+                self.size_box.set_tooltip_text(f"Size of the active world “{name}” ({size:,} bytes)\n{world}")
+            else:
+                self.size_lbl.set_text("—")
+                self.size_box.set_tooltip_text(f"The world “{name}” hasn't been created yet. "
+                                               "It appears after the server's first start.")
+
+        def fail(_e):
+            self._size_busy = False
+            self._size_next = time.time() + 30
+        core.run_async(scan, done, fail)
 
     # ---- refreshers ------------------------------------------------------
     def refresh_status(self):
