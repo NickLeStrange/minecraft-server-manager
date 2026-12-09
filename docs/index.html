@@ -399,10 +399,10 @@ footer .panel { display: inline-block; max-width: 900px; }
     <section class="panel" id="schedule" data-title="⏰ Messages, restarts & backups">
       <h2><span class="emo">⏰</span> Messages, restarts &amp; backups</h2>
       <p>The <b>Schedule</b> tab lets the app look after your server for you: it can post messages in the chat on a timer, restart the server now and then (after warning everyone), and make a backup while it's stopped.</p>
-      <figure><img src="img/schedule.png" alt="The Schedule tab"><figcaption>The Schedule tab: repeating messages at the top, then your message templates.</figcaption></figure>
+      <figure><img src="img/schedule.png" alt="The Schedule tab"><figcaption>The Schedule tab: repeating messages, messages for players who join, and your message templates.</figcaption></figure>
 
       <h3>Message templates</h3>
-      <p>A <b>template</b> is a message you write once and use again. Templates are shared by all your servers. The app starts you off with three: a restart warning, a restart countdown and a “thanks for playing” message. Click <b>New</b> to make your own, or the pencil to change one.</p>
+      <p>A <b>template</b> is a message you write once and use again. Templates are shared by all your servers. The app starts you off with a few: a restart warning, a restart countdown, a welcome for new players and a “thanks for playing” message. Click <b>New</b> to make your own, or the pencil to change one.</p>
       <figure><img src="img/template-editor.png" alt="The message template editor"><figcaption>The editor: pick colours and styles, and see roughly how the message looks in the game's chat.</figcaption></figure>
       <table>
         <tr><th>Button</th><th>What it does</th></tr>
@@ -416,6 +416,7 @@ footer .panel { display: inline-block; max-width: 900px; }
       <table>
         <tr><th>Placeholder</th><th>Becomes</th></tr>
         <tr><td><code>{server}</code></td><td>The server's name</td></tr>
+        <tr><td><code>{player}</code></td><td>The name of the player who just joined (in join messages)</td></tr>
         <tr><td><code>{players}</code></td><td>How many players are online</td></tr>
         <tr><td><code>{time}</code></td><td>How long until a restart, like “5 minutes”</td></tr>
         <tr><td><code>{minutes}</code> / <code>{seconds}</code></td><td>Just the number of minutes or seconds left</td></tr>
@@ -424,6 +425,17 @@ footer .panel { display: inline-block; max-width: 900px; }
 
       <h3>Repeating messages</h3>
       <p>Click <b>Add</b> under <b>Repeating messages</b>, pick a template, and choose how often: every so many <b>minutes</b>, <b>hours</b> or <b>days</b>. Leave <b>Only when players are online</b> on, so it doesn't talk to an empty server. Use the switch to pause a message, and the paper plane to send it right now.</p>
+
+      <h3>Messages when a player joins</h3>
+      <p>Click <b>Add</b> under <b>When a player joins</b> to greet players as they arrive, show them the rules, or tell everyone who's here. For each one, choose:</p>
+      <ul>
+        <li><b>Message</b>: the template. Put <code>{player}</code> in it for the player's name, like “Welcome, {player}!”.</li>
+        <li><b>Show it to</b>: just <b>the player who joined</b>, or <b>everyone on the server</b>.</li>
+        <li><b>Wait before showing it</b>: a few seconds, so the world has loaded for them and they don't miss it (3 seconds to start with).</li>
+        <li><b>Only the first time they join</b>: for welcoming new players.</li>
+      </ul>
+      <p>You can add several, for example a welcome just for new players and a “{player} is here!” for everyone.</p>
+      <div class="callout note"><b class="t">How does it know who's new?</b><span class="chip java">Java</span> Java servers remember everyone who has joined, and the app uses that list. <span class="chip bedrock">Bedrock</span> Bedrock servers don't keep a list, so the app starts one: players count as new the first time the app sees them join.</div>
 
       <h3>Restarting on a schedule</h3>
       <figure><img src="img/schedule-restart.png" alt="Scheduled restart settings"><figcaption>Scheduled restart: when to restart, when to warn players, and the 10-second countdown.</figcaption></figure>

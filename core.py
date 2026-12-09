@@ -517,6 +517,7 @@ RE_JAVA_STOPPING = re.compile(r"\]: Stopping (the )?server")
 RE_BED_DONE = re.compile(r"Server started\.")
 RE_BED_JOIN = re.compile(r"Player connected: (.+?), xuid")
 RE_BED_LEAVE = re.compile(r"Player disconnected: (.+?), xuid")
+RE_BED_SPAWN = re.compile(r"Player Spawned: (.+?) xuid")
 RE_BED_LIST = re.compile(r"There are (\d+)/(\d+) players online")
 
 
@@ -823,7 +824,9 @@ class ServerController:
             return
         m = RE_JAVA_JOIN.search(line)
         if m:
-            return self._add_player(m.group(1))
+            self._add_player(m.group(1))
+            self._emit("joined", m.group(1))
+            return
         m = RE_JAVA_LEAVE.search(line)
         if m:
             return self._remove_player(m.group(1))
@@ -850,6 +853,11 @@ class ServerController:
         m = RE_BED_JOIN.search(line)
         if m:
             return self._add_player(m.group(1))
+        m = RE_BED_SPAWN.search(line)
+        if m:   # in the world now (on "connected" they are still loading and would miss messages)
+            self._add_player(m.group(1))
+            self._emit("joined", m.group(1))
+            return
         m = RE_BED_LEAVE.search(line)
         if m:
             return self._remove_player(m.group(1))

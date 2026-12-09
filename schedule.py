@@ -50,7 +50,8 @@ BEDROCK_STYLE = {"bold": "l", "italic": "o", "obfuscated": "k"}   # Bedrock has 
 SHOW = [("chat", "Chat message"), ("title", "Big title on screen"), ("actionbar", "Above the hotbar")]
 
 PLACEHOLDERS = [
-    ("{server}", "Server name"), ("{players}", "Players online"), ("{time}", "Time left before a restart"),
+    ("{server}", "Server name"), ("{player}", "The player who joined (join messages)"),
+    ("{players}", "Players online"), ("{time}", "Time left before a restart"),
     ("{minutes}", "Minutes left"), ("{seconds}", "Seconds left"), ("{clock}", "Clock time (e.g. 18:30)"),
 ]
 
@@ -105,13 +106,21 @@ def bedrock_text(runs):
     return "".join(out)
 
 
-def command_for(edition, show, runs):
-    """The server command that shows these runs to every player."""
+def target_for(edition, player):
+    """How to name one player in a command."""
+    if edition == "java":
+        return player if re.fullmatch(r"[A-Za-z0-9_.]{1,17}", player) else None
+    # Bedrock gamertags can have spaces: quote them
+    return '"' + player.replace('"', "") + '"'
+
+
+def command_for(edition, show, runs, target="@a"):
+    """The server command that shows these runs to `target` (everyone by default)."""
     if edition == "java":
         comp = java_component(runs)
-        return f"tellraw @a {comp}" if show == "chat" else f"title @a {show} {comp}"
+        return f"tellraw {target} {comp}" if show == "chat" else f"title {target} {show} {comp}"
     raw = json.dumps({"rawtext": [{"text": bedrock_text(runs)}]}, ensure_ascii=False)
-    return f"tellraw @a {raw}" if show == "chat" else f"titleraw @a {show} {raw}"
+    return f"tellraw {target} {raw}" if show == "chat" else f"titleraw {target} {show} {raw}"
 
 
 def markup(runs, limit=None):
@@ -149,7 +158,12 @@ def default_templates():
             {"text": "Restarting in ", "color": "red"},
             {"text": "{seconds}", "color": "red", "bold": True},
             {"text": "…", "color": "red"}]},
-        {"id": "welcome", "name": "Thanks for playing", "show": "chat", "runs": [
+        {"id": "welcome-player", "name": "Welcome player", "show": "chat", "runs": [
+            {"text": "Welcome to ", "color": "gold"},
+            {"text": "{server}", "color": "yellow", "bold": True},
+            {"text": ", {player}! ", "color": "gold"},
+            {"text": "Be kind, build cool things, and have fun.", "color": "white"}]},
+                {"id": "welcome", "name": "Thanks for playing", "show": "chat", "runs": [
             {"text": "Thanks for playing on ", "color": "aqua"},
             {"text": "{server}", "color": "green", "bold": True},
             {"text": "! Have fun and be kind.", "color": "aqua"}]},
@@ -245,6 +259,7 @@ def plan(cfg):
     """The server's schedule settings, with defaults filled in."""
     s = cfg.setdefault("schedule", {})
     s.setdefault("messages", [])
+    s.setdefault("join", [])
     r = s.setdefault("restart", {})
     for k, v in default_restart().items():
         r.setdefault(k, v)
@@ -438,31 +453,38 @@ class Scheduler:
         return None
 
     # ---- sending -----------------------------------------------------------
-    def values(self, ctrl, left=None):
+    def values(self, ctrl, left=None, player=None):
         v = {"server": ctrl.cfg.get("name", ""), "players": len(ctrl.players),
-             "clock": datetime.now().strftime("%H:%M")}
+             "clock": datetime.now().strftime("%H:%M"),
+             "player": player or (ctrl.players[0] if ctrl.players else "Steve")}
         if left is not None:
             v.update(time=say_time(left), minutes=max(0, math.ceil(left / 60)), seconds=max(0, round(left)))
         return v
 
-    def send(self, ctrl, template, left=None, quiet=False, force=False):
+    def send(self, ctrl, template, left=None, quiet=False, force=False, player=None, to_player=False):
         """Show a template to everyone on the server. Returns False if it couldn't be sent.
         With nobody online there's no one to show it to (and the server would only answer
         "No player was found"), so it is just noted in the console, unless force is set."""
         if not template or ctrl.proc is None:
             return False
-        runs = fill(template.get("runs", []), self.values(ctrl, left))
+        runs = fill(template.get("runs", []), self.values(ctrl, left, player))
         if not runs:
             return False
+        target = "@a"
+        if to_player and player:
+            target = target_for(ctrl.cfg["type"], player)
+            if not target:
+                return False
         if not ctrl.players and not force:
             if not quiet:
                 ctrl.log(f"[Schedule] “{template.get('name', '')}” not sent, nobody is online: {plain(runs)}", "sys")
             return False
-        cmd = command_for(ctrl.cfg["type"], template.get("show", "chat"), runs)
+        cmd = command_for(ctrl.cfg["type"], template.get("show", "chat"), runs, target)
         if not ctrl.send(cmd, echo=False):
             return False
         if not quiet:
-            ctrl.log(f"[Schedule] Sent “{template.get('name', '')}”: {plain(runs)}", "sys")
+            who = f" to {player}" if target != "@a" else ""
+            ctrl.log(f"[Schedule] Sent “{template.get('name', '')}”{who}: {plain(runs)}", "sys")
         return True
 
     # ---- restart countdown ----------------------------------------------------
@@ -595,6 +617,42 @@ class Scheduler:
             self.send(ctrl, self.template(m.get("template")))
         if changed:
             self.save()
+
+    # ---- join messages -----------------------------------------------------------
+    def known_players(self, ctrl):
+        """Names that have joined before (for "only the first time"). Java servers already
+        remember everyone who joined in usercache.json, so start from that."""
+        p = plan(ctrl.cfg)
+        if "seen" not in p:
+            seen = []
+            if ctrl.cfg["type"] == "java":
+                try:
+                    with open(os.path.join(ctrl.directory, "usercache.json")) as f:
+                        seen = sorted({e["name"] for e in json.load(f) if e.get("name")})
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass
+            p["seen"] = seen
+        return p["seen"]
+
+    def on_join(self, ctrl, player):
+        """A player has joined (Java) or appeared in the world (Bedrock)."""
+        from gi.repository import GLib
+        seen = self.known_players(ctrl)
+        first = player not in seen
+        if first:
+            seen.append(player)
+            self.save()
+        for m in plan(ctrl.cfg)["join"]:
+            if not m.get("enabled", True) or (m.get("first_only") and not first):
+                continue
+            tpl = self.template(m.get("template"))
+            to_player = m.get("to", "player") == "player"
+
+            def go(tpl=tpl, to_player=to_player):
+                if player in ctrl.players:    # still here
+                    self.send(ctrl, tpl, player=player, to_player=to_player, force=True)
+                return False
+            GLib.timeout_add(int(max(0, float(m.get("delay", 3))) * 1000), go)
 
     def tick(self, ctrls):
         now = time.time()

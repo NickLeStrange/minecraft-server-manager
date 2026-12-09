@@ -396,6 +396,60 @@ class MessageDialog(Adw.Dialog):
         self.close()
 
 
+JOIN_TO = [("player", "The player who joined"), ("everyone", "Everyone on the server")]
+
+
+class JoinDialog(Adw.Dialog):
+    def __init__(self, view, msg, is_new):
+        super().__init__(title="Join Message", content_width=460)
+        self.view, self.msg = view, msg
+        tv = Adw.ToolbarView()
+        hb = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.connect("clicked", lambda *_: self.close())
+        hb.pack_start(cancel)
+        ok = Gtk.Button(label="Add" if is_new else "Save")
+        ok.add_css_class("suggested-action")
+        ok.connect("clicked", lambda *_: self._save(is_new))
+        hb.pack_end(ok)
+        tv.add_top_bar(hb)
+        page = Adw.PreferencesPage()
+        g = Adw.PreferencesGroup(description="{player} in the message becomes the name of the player who joined.")
+        self.tpl_row, self.tpl_ids = view.template_combo("Message", msg.get("template"))
+        g.add(self.tpl_row)
+        self.to = Adw.ComboRow(title="Show it to", model=Gtk.StringList.new([t[1] for t in JOIN_TO]))
+        self.to.set_selected([t[0] for t in JOIN_TO].index(msg.get("to", "player")))
+        g.add(self.to)
+        self.delay = Adw.SpinRow.new_with_range(0, 120, 1)
+        self.delay.set_title("Wait before showing it")
+        self.delay.set_subtitle("Seconds. A short wait lets the world finish loading for them.")
+        self.delay.set_value(float(msg.get("delay", 3)))
+        g.add(self.delay)
+        self.first = Adw.SwitchRow(title="Only the first time they join",
+                                   subtitle="For welcoming new players", active=msg.get("first_only", False))
+        g.add(self.first)
+        page.add(g)
+        if not is_new:
+            g2 = Adw.PreferencesGroup()
+            d = Gtk.Button(label="Remove This Join Message", halign=Gtk.Align.CENTER)
+            d.add_css_class("destructive-action")
+            d.connect("clicked", lambda *_: (view.remove_join(msg), self.close()))
+            g2.add(d)
+            page.add(g2)
+        tv.set_content(page)
+        self.set_child(tv)
+
+    def _save(self, is_new):
+        if not self.tpl_ids:
+            return self.view.win.toast("Make a message template first.")
+        self.msg.update(template=self.tpl_ids[self.tpl_row.get_selected()], to=JOIN_TO[self.to.get_selected()][0],
+                        delay=int(self.delay.get_value()), first_only=self.first.get_active())
+        self.msg.setdefault("enabled", True)
+        self.msg.setdefault("id", S.new_id())
+        self.view.save_join(self.msg, is_new)
+        self.close()
+
+
 # --------------------------------------------------------------------------
 # The tab
 # --------------------------------------------------------------------------
@@ -430,6 +484,7 @@ class ScheduleView(Gtk.Box):
             return
         self.plan = S.plan(self.ctrl.cfg)
         self._build_messages()
+        self._build_join()
         self._build_templates()
         self._build_restart()
         self._build_backup()
@@ -540,6 +595,51 @@ class ScheduleView(Gtk.Box):
         self._save()
         self.rebuild()
 
+    # ---- join messages -----------------------------------------------------
+    def _build_join(self):
+        add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic",
+                                                                         label="Add"))
+        add.add_css_class("flat")
+        add.connect("clicked", lambda *_: JoinDialog(self, {"to": "player", "delay": 3}, True).present(self.win))
+        g = Adw.PreferencesGroup(title="When a player joins", header_suffix=add,
+                                 description="Greet players as they arrive. Use {player} for their name.")
+        joins = self.plan["join"]
+        if not joins:
+            r = Adw.ActionRow(title="No join messages yet",
+                              subtitle="Click Add to welcome players or show them the rules.")
+            r.add_css_class("dim-label")
+            g.add(r)
+        for m in joins:
+            t = self._template(m.get("template"))
+            row = Adw.ActionRow(title=t["name"] if t else "(template removed)", title_lines=1)
+            bits = ["to the player who joined" if m.get("to", "player") == "player" else "to everyone"]
+            d = int(m.get("delay", 3))
+            bits.append(f"after {S.plural(d, 'second')}" if d else "straight away")
+            if m.get("first_only"):
+                bits.append("only their first time")
+            if not m.get("enabled", True):
+                bits.append("paused")
+            row.set_subtitle("Shown " + " · ".join(bits))
+            sw = Gtk.Switch(active=m.get("enabled", True), valign=Gtk.Align.CENTER, tooltip_text="On or off")
+            sw.connect("notify::active", lambda s, _p, m=m: (m.__setitem__("enabled", s.get_active()),
+                                                            self._save(), GLib.idle_add(self.rebuild)))
+            row.add_suffix(self._icon_button("document-edit-symbolic", "Change",
+                                             lambda m=m: JoinDialog(self, m, False).present(self.win)))
+            row.add_suffix(sw)
+            g.add(row)
+        self.page.add(g)
+
+    def save_join(self, m, is_new):
+        if is_new:
+            self.plan["join"].append(m)
+        self._save()
+        self.rebuild()
+
+    def remove_join(self, m):
+        self.plan["join"].remove(m)
+        self._save()
+        self.rebuild()
+
     # ---- templates ---------------------------------------------------------
     def _build_templates(self):
         add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic",
@@ -547,8 +647,8 @@ class ScheduleView(Gtk.Box):
         add.add_css_class("flat")
         add.connect("clicked", lambda *_: self._edit_template(None))
         g = Adw.PreferencesGroup(title="Message templates", header_suffix=add,
-                                 description="Shared by all your servers. Use them for repeating messages "
-                                             "and restart warnings.")
+                                 description="Shared by all your servers. Use them for repeating messages, "
+                                             "join messages and restart warnings.")
         for t in self.templates:
             show = dict(S.SHOW).get(t.get("show", "chat"), "")
             row = Adw.ActionRow(use_markup=True)   # the preview shows the colours and styles
@@ -588,6 +688,8 @@ class ScheduleView(Gtk.Box):
             p = S.plan(s)
             if any(m.get("template") == tid for m in p["messages"]):
                 out.append(f"{s['name']} (repeating message)")
+            if any(m.get("template") == tid for m in p["join"]):
+                out.append(f"{s['name']} (join message)")
             r = p["restart"]
             if r.get("warn_template") == tid or r.get("countdown_template") == tid:
                 out.append(f"{s['name']} (restart messages)")

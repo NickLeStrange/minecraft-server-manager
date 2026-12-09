@@ -52,6 +52,9 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   such as `{server}`, `{players}` and `{time}`. Sent as `tellraw`/`title` JSON components on Java
   and `tellraw`/`titleraw` with § codes on Bedrock, as a chat message, title or action bar.
   Repeating messages every N minutes, hours or days (optionally only when players are online).
+  Join messages: shown to the joining player or to everyone, after a delay, optionally only on a
+  player's first visit (Java: from usercache.json; Bedrock: players the app has seen), with a
+  `{player}` placeholder. Java triggers on "joined the game", Bedrock on "Player Spawned".
   Scheduled restarts every N minutes/hours/days or daily at set times, with warnings N minutes
   before, a 10-second chat countdown, a cancel banner and a manual "restart with countdown".
   When a restart's time is up the server stops, an optional backup of the world and/or settings

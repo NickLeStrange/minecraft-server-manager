@@ -1803,6 +1803,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg = core.AppConfig()
         if "templates" not in self.cfg.data:
             self.cfg.data["templates"] = schedule.default_templates()
+            self.cfg.data["templates_added"] = ["welcome-player"]
+            self.cfg.save()
+        elif "welcome-player" not in self.cfg.data.setdefault("templates_added", []):
+            # templates added in later versions: offer them once (deleting one keeps it gone)
+            self.cfg.data["templates"] += [t for t in schedule.default_templates() if t["id"] == "welcome-player"]
+            self.cfg.data["templates_added"].append("welcome-player")
             self.cfg.save()
         self.scheduler = schedule.Scheduler(lambda: self.cfg.data["templates"], self.cfg.save,
                                             self._scheduled_restart)
@@ -2150,6 +2156,9 @@ class MainWindow(Adw.ApplicationWindow):
     # ---- events ----------------------------------------------------------
     def _on_ctrl_event(self, ctrl, what, data):
         sid = ctrl.cfg["id"]
+        if what == "joined":
+            self.scheduler.on_join(ctrl, data)
+            return
         if what == "log":
             buf = self.buffers.get(sid)
             if buf is None:
