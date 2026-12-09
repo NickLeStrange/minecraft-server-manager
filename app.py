@@ -17,6 +17,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import core  # noqa: E402
 import packs  # noqa: E402
+import tray  # noqa: E402
 from core import State, ui  # noqa: E402
 from packs import lan_ip  # noqa: E402
 
@@ -1382,8 +1383,13 @@ class MainWindow(Adw.ApplicationWindow):
         menu.append("Open Server Folder", "win.open-folder")
         menu.append("Remove Server from List…", "win.remove-server")
         menu.append("Force Kill Server", "win.kill-server")
-        menu.append("User Guide", "win.help")
-        menu.append("About", "win.about")
+        bg = Gio.Menu()
+        bg.append("Run in Background (System Tray)", "win.tray")
+        menu.append_section(None, bg)
+        info = Gio.Menu()
+        info.append("User Guide", "win.help")
+        info.append("About", "win.about")
+        menu.append_section(None, info)
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
         for name, cb in (("open-folder", lambda *_: self.ctrl and open_path(self.ctrl.directory)),
                          ("remove-server", lambda *_: self.remove_server()),
@@ -1393,6 +1399,17 @@ class MainWindow(Adw.ApplicationWindow):
             a = Gio.SimpleAction.new(name, None)
             a.connect("activate", cb)
             self.add_action(a)
+
+        # Run in the background: off by default, remembered in the app's config.
+        self.tray = None
+        self._tray_note_shown = False
+        self._tray_summary = None
+        self.tray_action = Gio.SimpleAction.new_stateful("tray", None, GLib.Variant.new_boolean(False))
+        self.tray_action.connect("change-state", self._on_tray_toggled)
+        self.add_action(self.tray_action)
+        to_tray = Gio.SimpleAction.new("to-tray", None)  # the title bar's minimize button, while in tray mode
+        to_tray.connect("activate", lambda *_: self.hide_to_tray() if self._tray_ready() else self.minimize())
+        self.add_action(to_tray)
 
         self.stack = Adw.ViewStack()
         hb.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
@@ -1445,6 +1462,12 @@ class MainWindow(Adw.ApplicationWindow):
             self._make_ctrl(s)
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
+        self.connect("map", lambda *_: self._apply_minimize_button())
+        self.connect("realize", self._watch_minimized)
+        Gtk.Settings.get_default().connect(
+            "notify::gtk-decoration-layout", lambda *_: GLib.idle_add(self._apply_minimize_button))
+        if self.cfg.data.get("tray"):
+            self._enable_tray()
 
     # ---- building blocks -------------------------------------------------
     def _build_status_card(self):
@@ -1718,6 +1741,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.uptime_lbl.set_text("—")
         if time.time() >= self._size_next:
             self.refresh_world_size()
+        self._update_tray()
         return True
 
     def refresh_world_size(self):
@@ -1922,10 +1946,142 @@ class MainWindow(Adw.ApplicationWindow):
                                      "with Mojang or Microsoft.")
         d.present(self)
 
+    # ---- running in the system tray ----------------------------------------
+    def _tray_ready(self):
+        """True when the tray icon is showing, so hiding the window is safe."""
+        return bool(self.tray and self.tray._registered)
+
+    def _on_tray_toggled(self, action, value):
+        if value.get_boolean():
+            if not tray.tray_available():
+                d = Adw.AlertDialog.new(
+                    "No system tray found",
+                    "Your desktop isn't showing tray icons, so the app can't run there. On Ubuntu, "
+                    "turn on “Ubuntu AppIndicators” in the Extensions app, then try again.")
+                d.add_response("ok", "OK")
+                d.present(self)
+                return
+            self._enable_tray()
+            self.toast("Closing or minimizing the window now keeps the app running in the system tray.")
+        else:
+            self._disable_tray()
+            self.toast("Closing the window quits the app again.")
+        self.cfg.data["tray"] = value.get_boolean()
+        self.cfg.save()
+
+    def _enable_tray(self):
+        if not self.tray:
+            self.tray = tray.TrayIcon(APP_ID, APP_NAME, "applications-games", self.toggle_window,
+                                      self._tray_menu, on_lost=self._tray_lost)
+            self.tray.start()
+        self.tray_action.set_state(GLib.Variant.new_boolean(True))
+        self._tray_summary = None
+        self._apply_minimize_button()
+
+    def _disable_tray(self):
+        if self.tray:
+            self.tray.stop()
+            self.tray = None
+        self.tray_action.set_state(GLib.Variant.new_boolean(False))
+        self._apply_minimize_button()
+        if not self.get_visible():
+            self.show_window()
+
+    def _tray_lost(self):
+        # The tray went away (e.g. the extension was turned off): never leave the window unreachable.
+        if not self.get_visible():
+            self.show_window()
+
+    def _apply_minimize_button(self):
+        """Point the title bar's minimize button at the tray while tray mode is on."""
+        target = "win.to-tray" if self.tray else "window.minimize"
+
+        def walk(w):
+            if isinstance(w, Gtk.Button) and w.get_action_name() in ("window.minimize", "win.to-tray"):
+                w.set_action_name(target)
+            c = w.get_first_child()
+            while c:
+                walk(c)
+                c = c.get_next_sibling()
+        walk(self)
+        return False
+
+    def _watch_minimized(self, *_):
+        # X11 desktops report minimizing from outside the app (Wayland doesn't tell apps).
+        surface = self.get_surface()
+        if isinstance(surface, Gdk.Toplevel):
+            surface.connect("notify::state", self._on_surface_state)
+
+    def _on_surface_state(self, surface, _pspec):
+        if surface.get_state() & Gdk.ToplevelState.MINIMIZED and self._tray_ready() and self.get_visible():
+            self.hide_to_tray()
+
+    def hide_to_tray(self):
+        self.set_visible(False)
+        if self.tray:
+            self.tray.menu_changed()
+        if not self._tray_note_shown:
+            self._tray_note_shown = True
+            n = Gio.Notification.new("Still running in the system tray")
+            n.set_body("Your servers keep running. Click the tray icon to open the window again.")
+            self.get_application().send_notification("tray", n)
+
+    def show_window(self):
+        self.set_visible(True)
+        self.present()
+        self._apply_minimize_button()
+        if self.tray:
+            self.tray.menu_changed()
+
+    def toggle_window(self):
+        if self.get_visible() and self.is_active():
+            self.hide_to_tray()
+        else:
+            self.show_window()
+
+    def _tray_menu(self):
+        items = [("Hide Window" if self.get_visible() else "Show Window", self.toggle_window, True), None]
+        for c in self.ctrls.values():
+            line = f"{c.cfg['name']}: {c.state}"
+            if c.state == State.RUNNING:
+                line += f" · {len(c.players)} online"
+            items.append((line, None, False))
+        if not self.ctrls:
+            items.append(("No servers yet", None, False))
+        items += [None, ("Quit", self.request_quit, True)]
+        return items
+
+    def _update_tray(self):
+        if not self.tray:
+            return
+        running = [c for c in self.ctrls.values() if c.is_active()]
+        players = sum(len(c.players) for c in running)
+        summary = (f"{len(running)} server{'s' if len(running) != 1 else ''} running, "
+                   f"{players} player{'s' if players != 1 else ''} online") if running else "No servers running"
+        states = tuple((c.cfg["name"], c.state, len(c.players)) for c in self.ctrls.values())
+        if (summary, states) != self._tray_summary:
+            self._tray_summary = (summary, states)
+            self.tray.set_tooltip(summary)
+            self.tray.menu_changed()
+
     # ---- quitting --------------------------------------------------------
     def _on_close_request(self, *_):
         if self._quitting:
             return False
+        if self._tray_ready():
+            self.hide_to_tray()
+            return True
+        return self._blocks_quit()
+
+    def request_quit(self):
+        """Quit for real (the tray menu's Quit), stopping running servers safely first."""
+        self.show_window()
+        if not self._blocks_quit():
+            self._quitting = True
+            self.close()
+
+    def _blocks_quit(self):
+        """Return True (and explain) if the app shouldn't close right now."""
         running = [c for c in self.ctrls.values() if c.proc is not None]
         busy = [c for c in self.ctrls.values() if c.state == State.BUSY]
         if busy:

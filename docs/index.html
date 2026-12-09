@@ -324,6 +324,15 @@ footer .panel { display: inline-block; max-width: 900px; }
       <p><b>Stop</b> always saves the world first. If the server ever crashes, the app restarts it by itself (it gives up after 3 crashes in 10 minutes, so it doesn't loop forever). If a server stops responding completely, use <b>☰ → Force Kill Server</b>. That's a last resort, because the latest changes may not be saved.</p>
       <p>When you close the app, it safely stops any running servers first.</p>
 
+      <h3>Keeping the app running in the background</h3>
+      <p>Want your servers to keep running without the app's window in the way? Open the menu <b>☰</b> and switch on <b>Run in Background (System Tray)</b>. It's off until you turn it on. Then:</p>
+      <ul>
+        <li>Closing the window, or clicking its <b>minimize</b> button (the <b>_</b> at the top right), hides it. The app leaves the dock and keeps running as a small icon in the <b>system tray</b> at the top right of the screen. Your servers keep going.</li>
+        <li><b>Click the tray icon</b> to bring the window back. <b>Right-click</b> it to see which servers are running, or to <b>Quit</b>. Quitting stops your servers safely first, just like before.</li>
+        <li>Starting the app again from your app list also brings the window back.</li>
+      </ul>
+      <div class="callout note"><b class="t">Good to know</b>On Ubuntu, tray icons come from the <b>Ubuntu AppIndicators</b> extension, which is on by default. If it's off, the app tells you, and you can turn it on in the <b>Extensions</b> app. Keyboard shortcuts that minimize windows (like <kbd>Super</kbd>+<kbd>H</kbd>) still minimize the app normally, so use the window's own minimize button to send it to the tray.</div>
+
       <h3>The Console: the server's diary</h3>
       <p>The Console tab shows everything the server says. The colours help:</p>
       <ul>

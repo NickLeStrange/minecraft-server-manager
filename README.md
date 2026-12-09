@@ -29,6 +29,10 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   with uptime, the size of the active world (updated every few seconds while running) and
   Start / Restart / Stop buttons. A server that crashes restarts
   on its own (at most 3 times in 10 minutes). You can turn this off.
+- **Run in the background:** an option in the menu (off by default). When it's on, closing or
+  minimizing the window hides it to a system tray icon (servers keep running). Click the icon
+  to show the window again, or right-click for server status and Quit. Uses the
+  StatusNotifierItem D-Bus standard (Ubuntu's AppIndicators extension), with no extra libraries.
 - **Console and commands:** live log. Pick from about 35 common commands, fill in their
   fields (a button lists online players for player fields), or type any command.
   Up and Down keys recall earlier commands.
