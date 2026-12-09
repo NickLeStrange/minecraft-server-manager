@@ -216,17 +216,40 @@ def fmt_duration(sec):
     return f"{h}:{m:02d}:{s:02d}"
 
 
+def launch_uri(uri, on_error=None):
+    """Open a file, folder or web link in the user's default app.
+
+    The other app's output is discarded. Browsers and file managers print
+    their own messages (such as GTK's "Not loading module atk-bridge"), which
+    would otherwise appear in the terminal this app was started from.
+    on_error(message) is called if it could not be opened.
+    """
+    try:
+        p = subprocess.Popen(["gio", "open", uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:  # no gio command: let GTK do it
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except GLib.Error as e:
+            if on_error:
+                on_error(e.message)
+        return
+
+    def reaped(_pid, status):
+        p.returncode = status  # collected here, so Python doesn't try again later
+        if status != 0 and on_error:
+            on_error("no app is set up to open it")
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, reaped)
+
+
 def open_path(path):
-    Gio.AppInfo.launch_default_for_uri(Gio.File.new_for_path(path).get_uri(), None)
+    launch_uri(Gio.File.new_for_path(path).get_uri())
 
 
 def open_guide(win, section=None):
     """Open the user guide in the web browser, at a section if given."""
     uri = Gio.File.new_for_path(GUIDE).get_uri() + (f"#{section}" if section else "")
-    try:
-        Gio.AppInfo.launch_default_for_uri(uri, None)
-    except GLib.Error as e:
-        win.toast(f"Could not open the guide: {e.message}. It is in {GUIDE}")
+    launch_uri(uri, lambda msg: win.toast(f"Could not open the guide ({msg}). It is in {GUIDE}"))
 
 
 def confirm(parent, heading, body, ok_label, on_ok, destructive=False):
@@ -309,7 +332,9 @@ class NewServerDialog(Adw.Dialog):
                                       subtitle="Required by Mojang to run a Minecraft server.")
         lg.add(self.eula_row)
         link_row = Adw.ActionRow(title="Minecraft End User License Agreement")
-        link_row.add_suffix(Gtk.LinkButton.new_with_label(core.EULA_URL, "Read it"))
+        eula_link = Gtk.LinkButton.new_with_label(core.EULA_URL, "Read it")
+        eula_link.connect("activate-link", lambda b: (launch_uri(b.get_uri()), True)[1])
+        link_row.add_suffix(eula_link)
         lg.add(link_row)
         page.add(lg)
 
