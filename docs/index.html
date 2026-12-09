@@ -353,6 +353,18 @@ footer .panel { display: inline-block; max-width: 900px; }
         <li><b style="color:#e01b24">Red</b>: errors. Read these if something isn't working.</li>
       </ul>
       <p>At the bottom you can send <b>commands</b> to the server. Pick one from the <b>Command</b> list (like <i>say</i>, <i>gamemode</i> or <i>time set</i>), fill in the boxes, and press <b>Send</b>. The person button next to a player box lists who's online. Or type any command yourself. The <kbd>↑</kbd> and <kbd>↓</kbd> keys bring back earlier commands.</p>
+      <h3>Auto-complete: let the app guess the next word</h3>
+      <p>As you type in the command box, a list pops up with what could come next: command names, game modes, item names, online players and more. The top line shows how the rest of the command goes, for example <code>give &lt;targets&gt; &lt;item&gt; [&lt;count&gt;]</code>. Words in <code>&lt; &gt;</code> are what you fill in, and words in <code>[ ]</code> are optional.</p>
+      <table>
+        <tr><th>Key</th><th>What it does</th></tr>
+        <tr><td><kbd>Tab</kbd></td><td>Puts the highlighted suggestion in, then shows what can come after it</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Pick a different suggestion (then <kbd>Enter</kbd> puts it in)</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Closes the list, so <kbd>↑</kbd> and <kbd>↓</kbd> bring back earlier commands again</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Sends the command</td></tr>
+      </table>
+      <p>You can also click a suggestion. Not sure of an item's full name? Type part of it: <code>give Alex sword</code> lists every kind of sword.</p>
+      <div class="callout note"><b class="t">Where the suggestions come from</b><span class="chip java">Java</span> The app asks your server for its own list of commands, so it matches your exact version. That happens once per version, in the background, and takes about 10 seconds. Until then, you get suggestions for the common commands. <span class="chip bedrock">Bedrock</span> The app knows Bedrock's commands itself, and reads item, block and mob names from your server's files.</div>
+      <p>Emoji can't be sent to the server, so the command box doesn't offer them.</p>
 
       <h3>Players</h3>
       <figure><img src="img/players.png" alt="The Players tab"><figcaption>The Players tab: see who's online, and make someone an operator (admin), kick them or ban them.</figcaption></figure>

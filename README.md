@@ -40,6 +40,13 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
 - **Console and commands:** live log. Pick from about 35 common commands, fill in their
   fields (a button lists online players for player fields), or type any command.
   Up and Down keys recall earlier commands.
+- **Command auto-complete:** suggestions as you type (commands, sub-commands, items, blocks,
+  mobs, effects, enchantments, game rules, online players and selectors), with a usage line
+  such as `give <targets> <item> [<count>]`. Tab completes. Java: the server's own data
+  generator exports its exact command tree and registries once per version, in the background
+  (cached in ~/.cache/mc-server-manager/commands). Bedrock: a built-in command grammar, with
+  item, block and entity names read from the server's resource files. Emoji input is off in
+  command fields.
 - **Players:** a live count and list of who is online, with Op / Kick / Ban buttons.
 - **Settings:** a form for `server.properties` with switches, drop-downs and number
   fields, plus search. Comments and the layout of the file are kept, and a

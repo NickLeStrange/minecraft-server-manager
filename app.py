@@ -16,6 +16,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+import completion  # noqa: E402
 import core  # noqa: E402
 import packs  # noqa: E402
 import tray  # noqa: E402
@@ -123,6 +124,37 @@ COMMANDS = [
     Cmd("reload", "reload", desc="Reloads data packs (Java) or functions/scripts (Bedrock)."),
     Cmd("help", "help", desc="Lists all server commands."),
 ]
+
+
+
+def fallback_grammar():
+    """The commands above, in completion's grammar: used until (or if) a Java server can't
+    export its own command list."""
+    lines = []
+    for c in COMMANDS:
+        if not c.base or c.ed == "bedrock":
+            continue
+        parts = [c.base]
+        for a in c.args:
+            if a.kind == "choice":
+                t = "|".join(a.options)
+            elif a.kind == "player":
+                t = "target"
+            elif a.kind == "int":
+                t = "int"
+            elif a.name == "x y z":
+                t = "pos"
+            elif a.name in ("message", "reason"):
+                t = "text"
+            elif a.name == "item":
+                t = "item"
+            else:
+                t = "string"
+            name = a.name.replace(" ", "_")
+            parts.append(f"<{name}:{t}>" if a.required else f"[{name}:{t}]")
+        lines.append(" ".join(parts))
+    return "\n".join(lines + ["save-off", "save-on", "stop"])
+
 
 # --------------------------------------------------------------------------
 # server.properties presentation hints
@@ -557,12 +589,18 @@ class CommandBar(Gtk.Box):
         self.append(self.desc)
 
         row2 = Gtk.Box(spacing=6)
-        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Type a command, or pick one above…")
+        self.entry = Gtk.Entry(hexpand=True, placeholder_text="Type a command (Tab completes), or pick one above…",
+                               input_hints=Gtk.InputHints.NO_EMOJI)
         self.entry.add_css_class("monospace")
         self.entry.connect("activate", lambda *_: self.send())
-        keys = Gtk.EventControllerKey()
+        self.entry.connect("changed", lambda *_: self._on_changed())
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._on_key)
         self.entry.add_controller(keys)
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", lambda *_: self._hide_suggestions())
+        self.entry.add_controller(focus)
+        self._build_suggestions()
         row2.append(self.entry)
         self.send_btn = Gtk.Button(label="Send")
         self.send_btn.add_css_class("suggested-action")
@@ -593,7 +631,7 @@ class CommandBar(Gtk.Box):
             self.args_box.append(w[0])
             self.arg_widgets.append((a, w[1]))
         if cmd.base is None:
-            self.entry.set_text("")
+            self._set_text("")
             self.entry.grab_focus()
         else:
             self._rebuild()
@@ -605,7 +643,7 @@ class CommandBar(Gtk.Box):
             dd.connect("notify::selected", lambda *_: self._rebuild())
             return dd, lambda: a.options[dd.get_selected()]
         e = Gtk.Entry(placeholder_text=a.name + ("" if a.required else " (optional)"),
-                      width_chars=a.width)
+                      width_chars=a.width, input_hints=Gtk.InputHints.NO_EMOJI)
         if a.kind == "int":
             e.set_input_purpose(Gtk.InputPurpose.DIGITS)
         e.connect("changed", lambda *_: self._rebuild())
@@ -652,7 +690,7 @@ class CommandBar(Gtk.Box):
                 parts.append(v)
             elif a.required:
                 parts.append(f"<{a.name}>")
-        self.entry.set_text(" ".join(parts))
+        self._set_text(" ".join(parts))
 
     def send(self):
         text = self.entry.get_text().strip()
@@ -671,9 +709,180 @@ class CommandBar(Gtk.Box):
         self.hist_pos = None
         cmd = self.cmds[self.dd.get_selected()]
         if cmd.base is None:
-            self.entry.set_text("")
+            self._set_text("")
+        self._hide_suggestions()
 
-    def _on_key(self, _ctl, keyval, _code, _state):
+    def _set_text(self, text):
+        self._quiet = True
+        self.entry.set_text(text)
+        self.entry.set_position(-1)
+        self._quiet = False
+        self._hide_suggestions()
+
+    # ---- auto-complete ---------------------------------------------------
+    def _build_suggestions(self):
+        self._quiet = False
+        self._pending = 0
+        self._navigated = False
+        self._sugg = []
+        self._sugg_start = 0
+        self.pop = Gtk.Popover(autohide=False, has_arrow=False, position=Gtk.PositionType.TOP,
+                               can_focus=False)
+        self.pop.set_parent(self.entry)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=440)
+        self.usage = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
+                               margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
+        self.usage.add_css_class("monospace")
+        self.usage.add_css_class("caption")
+        box.append(self.usage)
+        self.sugg_sep = Gtk.Separator()
+        box.append(self.sugg_sep)
+        self.sugg_sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, max_content_height=260,
+                                          propagate_natural_height=True)
+        self.sugg_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE, can_focus=False)
+        self.sugg_list.add_css_class("navigation-sidebar")
+        self.sugg_list.connect("row-activated", lambda _l, row: self._accept(row.get_index()))
+        self.sugg_sw.set_child(self.sugg_list)
+        box.append(self.sugg_sw)
+        hint = Gtk.Label(label="Tab: complete   ↑↓: choose   Esc: close", xalign=0, margin_start=8,
+                         margin_bottom=4, margin_top=2)
+        hint.add_css_class("dim-label")
+        hint.add_css_class("caption")
+        self.sugg_hint = hint
+        box.append(hint)
+        self.pop.set_child(box)
+
+    def _commands(self):
+        ctrl = self.win.ctrl
+        if not ctrl:
+            return None
+        return self.win.cmd_provider.get(ctrl, on_ready=self._on_changed)
+
+    def _hide_suggestions(self):
+        self._sugg = []
+        self._navigated = False
+        if self.pop.get_visible():
+            self.pop.popdown()
+
+    def _on_changed(self):
+        if self._quiet:
+            return False
+        self.hist_pos = None
+        if not self._pending:   # after the entry has moved its cursor past the new text
+            self._pending = GLib.idle_add(self._deferred_update)
+        return False
+
+    def _deferred_update(self):
+        self._pending = 0
+        self._update_suggestions()
+        return False
+
+    def _update_suggestions(self):
+        cmds = self._commands()
+        text = self.entry.get_text()
+        root = self.entry.get_root()
+        focus = root.get_focus() if root else None
+        focused = focus is not None and (focus == self.entry or focus.is_ancestor(self.entry))
+        if not cmds or not text.strip() or self.entry.get_position() < len(text) or not focused:
+            self._hide_suggestions()
+            return
+        ctrl = self.win.ctrl
+        start, sugg, usage = cmds.complete(text, ctrl.players if ctrl else ())
+        self._sugg, self._sugg_start = sugg[:80], start
+        self._navigated = False
+        child = self.sugg_list.get_first_child()
+        while child:
+            nxt = child.get_next_sibling()
+            self.sugg_list.remove(child)
+            child = nxt
+        for value, kind in self._sugg:
+            row = Gtk.Box(spacing=12, margin_start=4, margin_end=4)
+            v = Gtk.Label(label=value, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+            v.add_css_class("monospace")
+            row.append(v)
+            if kind != "literal":
+                k = Gtk.Label(label=completion._label(kind))
+                k.add_css_class("dim-label")
+                k.add_css_class("caption")
+                row.append(k)
+            self.sugg_list.append(row)
+            self.sugg_list.get_last_child().set_focusable(False)   # clicking keeps typing in the box
+        if self._sugg:
+            self.sugg_list.select_row(self.sugg_list.get_row_at_index(0))
+            self.sugg_sw.get_vadjustment().set_value(0)
+        self.usage.set_text(usage)
+        self.usage.set_visible(bool(usage))
+        self.sugg_sep.set_visible(bool(usage) and bool(self._sugg))
+        self.sugg_sw.set_visible(bool(self._sugg))
+        self.sugg_hint.set_visible(bool(self._sugg))
+        if not self._sugg and not usage:
+            self._hide_suggestions()
+            return
+        # point at the word being completed (the entry uses a fixed-width font)
+        cw = self.entry.create_pango_layout("M").get_pixel_size()[0] or 8
+        x = min(8 + cw * start, max(self.entry.get_width() - 40, 0))
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), 0, 1, 1
+        self.pop.set_pointing_to(rect)
+        width = self.pop.get_width() or 504
+        self.pop.set_offset(width // 2 - 24, -2)    # left edge near the word, not centred on it
+        if not self.pop.get_visible():
+            self.pop.popup()
+
+    def _move(self, step):
+        if not self._sugg:
+            return
+        row = self.sugg_list.get_selected_row()
+        i = (row.get_index() if row else -1) + step
+        i = max(0, min(i, len(self._sugg) - 1))
+        r = self.sugg_list.get_row_at_index(i)
+        self.sugg_list.select_row(r)
+        self._navigated = True
+        # keep the chosen row in view
+        ok, bounds = r.compute_bounds(self.sugg_list)
+        if ok:
+            adj = self.sugg_sw.get_vadjustment()
+            y, h = bounds.get_y(), bounds.get_height()
+            if y < adj.get_value():
+                adj.set_value(y)
+            elif y + h > adj.get_value() + adj.get_page_size():
+                adj.set_value(y + h - adj.get_page_size())
+
+    def _accept(self, index=None):
+        if index is None:
+            row = self.sugg_list.get_selected_row()
+            index = row.get_index() if row else 0
+        if not self._sugg or index >= len(self._sugg):
+            return
+        value = self._sugg[index][0]
+        text = self.entry.get_text()[:self._sugg_start] + value + " "
+        self._quiet = True
+        self.entry.set_text(text)
+        self.entry.set_position(-1)
+        self._quiet = False
+        self.entry.grab_focus()
+        self.entry.set_position(-1)
+        self._update_suggestions()     # straight on to what comes next
+
+    def _on_key(self, _ctl, keyval, _code, state):
+        shown = self.pop.get_visible() and self._sugg
+        if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not state & Gdk.ModifierType.CONTROL_MASK:
+            if shown:
+                self._accept()
+            else:
+                self._update_suggestions()
+                if len(self._sugg) == 1:
+                    self._accept(0)
+            return True       # Tab never leaves the command box
+        if keyval == Gdk.KEY_Escape and self.pop.get_visible():
+            self._hide_suggestions()
+            return True
+        if shown and keyval in (Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Page_Up, Gdk.KEY_Page_Down):
+            self._move({Gdk.KEY_Up: -1, Gdk.KEY_Down: 1, Gdk.KEY_Page_Up: -8, Gdk.KEY_Page_Down: 8}[keyval])
+            return True
+        if shown and self._navigated and keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self._accept()
+            return True
         if not self.history or keyval not in (Gdk.KEY_Up, Gdk.KEY_Down):
             return False
         if self.hist_pos is None:
@@ -681,8 +890,9 @@ class CommandBar(Gtk.Box):
         self.hist_pos += -1 if keyval == Gdk.KEY_Up else 1
         self.hist_pos = max(0, min(self.hist_pos, len(self.history)))
         text = self.history[self.hist_pos] if self.hist_pos < len(self.history) else ""
-        self.entry.set_text(text)
-        self.entry.set_position(-1)
+        pos = self.hist_pos
+        self._set_text(text)
+        self.hist_pos = pos
         return True
 
 
@@ -1590,6 +1800,7 @@ class MainWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title=APP_NAME, default_width=1150, default_height=780)
         self.cfg = core.AppConfig()
         self.ctrls = {}       # id -> ServerController
+        self.cmd_provider = completion.Provider(fallback_grammar())
         self.buffers = {}     # id -> Gtk.TextBuffer
         self.ctrl = None
         self._scroll_pending = False
