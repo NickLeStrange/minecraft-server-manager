@@ -1,0 +1,88 @@
+#!/bin/sh
+# Start script of the Minecraft Server Manager AppImage.
+#
+# The AppImage carries its own Python, GTK 4 and libadwaita (from conda-forge) in usr/, so it
+# runs on any Linux desktop (GNOME, KDE, XFCE, Cinnamon, MATE…) without installing anything.
+# Its programs find their own libraries through RPATH, so LD_LIBRARY_PATH isn't needed; only
+# the data files (typelibs, schemas, image loaders, fonts settings) need pointing at.
+#
+# Every variable changed here is listed in MCSM_BUNDLE_VARS with its original value kept in
+# MCSM_ORIG_<name>, so core.host_env() can give programs the app starts (Java, the servers, the
+# browser) the user's own environment back.
+#
+# Options:  --install     add the app to the desktop's application menu (for this user)
+#           --uninstall   remove it again
+#           --check       print the bundled GTK and libadwaita versions and exit
+
+set -e
+HERE="$(dirname "$(readlink -f "$0")")"
+U="$HERE/usr"
+APP_ID="io.github.McServerManager"
+
+case "$1" in
+  --install)
+    target="${APPIMAGE:-$HERE/AppRun}"   # APPIMAGE is set by the AppImage runtime
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+    mkdir -p "$apps" "$icons"
+    cp "$HERE/$APP_ID.svg" "$icons/$APP_ID.svg"
+    sed -e "s|^Exec=.*|Exec=\"$target\"|" -e "s|^Icon=.*|Icon=$APP_ID|" \
+        "$HERE/$APP_ID.desktop" > "$apps/$APP_ID.desktop"
+    command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
+    echo "Added Minecraft Server Manager to the application menu."
+    echo "If you move the AppImage, run it with --install again."
+    exit 0 ;;
+  --uninstall)
+    rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_ID.desktop" \
+          "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/$APP_ID.svg"
+    echo "Removed Minecraft Server Manager from the application menu (your servers are untouched)."
+    exit 0 ;;
+esac
+
+# bundle NAME VALUE: set NAME for the bundled libraries, remembering the user's own value.
+MCSM_BUNDLE_VARS=""
+bundle() {
+  eval "_isset=\${$1+x}"
+  if [ -n "$_isset" ]; then eval "export MCSM_ORIG_$1=\"\${$1}\""; fi
+  eval "export $1=\"\$2\""
+  MCSM_BUNDLE_VARS="$MCSM_BUNDLE_VARS $1"
+}
+
+bundle GI_TYPELIB_PATH "$U/lib/girepository-1.0"
+bundle GSETTINGS_SCHEMA_DIR "$U/share/glib-2.0/schemas"
+bundle XDG_DATA_DIRS "$U/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+bundle FONTCONFIG_FILE "$U/etc/fonts/mcsm-fonts.conf"
+bundle GIO_MODULE_DIR "$U/lib/gio/modules"
+
+# Image loaders (for SVG icons). Their cache must hold absolute paths, and the AppImage is
+# mounted at a different place each run, so it's written fresh at every start.
+cache_dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
+loaders="$cache_dir/mcsm-pixbuf-loaders-$(id -u).cache"
+moddir="$(ls -d "$U"/lib/gdk-pixbuf-2.0/*/loaders 2>/dev/null | head -n 1)"
+if [ -n "$moddir" ] && GDK_PIXBUF_MODULEDIR="$moddir" "$U/bin/gdk-pixbuf-query-loaders" > "$loaders" 2>/dev/null; then
+  bundle GDK_PIXBUF_MODULE_FILE "$loaders"
+fi
+
+# HTTPS certificates: the system's (which may include a company's own), else the bundled ones.
+for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem \
+         /etc/ssl/ca-bundle.pem "$U/ssl/cacert.pem"; do
+  if [ -r "$f" ]; then bundle SSL_CERT_FILE "$f"; break; fi
+done
+
+# Keyboard data (dead keys / compose) from the system, where the bundled library can't look.
+[ -d /usr/share/X11/xkb ] && bundle XKB_CONFIG_ROOT /usr/share/X11/xkb
+[ -d /usr/share/X11/locale ] && bundle XLOCALEDIR /usr/share/X11/locale
+
+export MCSM_BUNDLE_VARS
+
+if [ "$1" = "--check" ]; then
+  exec "$U/bin/python3" -E -s -c 'import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
+from gi.repository import Gtk, Adw
+import sys
+print(f"Python {sys.version.split()[0]}, GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}, "
+      f"libadwaita {Adw.get_major_version()}.{Adw.get_minor_version()}.{Adw.get_micro_version()}")'
+fi
+
+# -E -s: ignore the user's PYTHONPATH/PYTHONHOME and personal packages; they belong to another Python.
+exec "$U/bin/python3" -E -s "$U/share/mc-server-manager/app.py" "$@"

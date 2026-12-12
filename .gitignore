@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+packaging/.build/
+packaging/.cache/
+dist/

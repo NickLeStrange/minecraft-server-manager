@@ -5,6 +5,17 @@ vanilla Minecraft dedicated servers (Java Edition and Bedrock Edition).
 
 ## Run
 
+The easiest way is the AppImage: a single file that runs on any x86-64 Linux desktop
+(GNOME, KDE Plasma, XFCE, Cinnamon, MATE…) with Python, GTK 4 and libadwaita included.
+
+```
+chmod +x Minecraft_Server_Manager-x86_64.AppImage
+./Minecraft_Server_Manager-x86_64.AppImage             # run it
+./Minecraft_Server_Manager-x86_64.AppImage --install   # add it to the app menu (optional)
+```
+
+Or run it from this folder on Ubuntu:
+
 ```
 ./install.sh          # adds it to the app grid (once)
 python3 app.py        # or run it directly
@@ -13,6 +24,18 @@ python3 app.py        # or run it directly
 Needs only what Ubuntu's GNOME desktop already includes (Python 3, GTK 4, libadwaita).
 Java Edition servers also need Java: the app tells you which version and offers to
 install it (`openjdk-25-jre-headless` for current releases).
+
+## Building the AppImage
+
+```
+packaging/build-appimage.sh
+```
+
+This writes `dist/Minecraft_Server_Manager-x86_64.AppImage`. It needs `curl` and an internet
+connection: the first build downloads micromamba, appimagetool and conda-forge's Python,
+GTK 4 and libadwaita (about 150 MB, cached in `packaging/.cache`). conda-forge builds these
+to run on older Linux systems too, so the AppImage isn't tied to the computer that built it.
+`packaging/AppRun` is the start script inside the AppImage.
 
 ## User guide
 

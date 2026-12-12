@@ -55,6 +55,28 @@ class State:
     ACTIVE = (STARTING, RUNNING, STOPPING, RESTARTING)
 
 
+def host_env():
+    """The environment to give programs this app starts (Java, servers, the browser…).
+
+    When the app runs from its AppImage, the AppImage's start script (packaging/AppRun) points
+    variables such as GI_TYPELIB_PATH and XDG_DATA_DIRS at the libraries bundled inside it.
+    Other programs must not see those: a browser or a server would load the wrong files. The
+    script lists the variables it changed in MCSM_BUNDLE_VARS and keeps each original value in
+    MCSM_ORIG_<name> (absent when the variable wasn't set). This undoes that. Run normally
+    (not from the AppImage), it is just a copy of os.environ.
+    """
+    env = os.environ.copy()
+    for name in env.pop("MCSM_BUNDLE_VARS", "").split():
+        orig = env.pop("MCSM_ORIG_" + name, None)
+        if orig is None:
+            env.pop(name, None)
+        else:
+            env[name] = orig
+    for name in ("APPDIR", "APPIMAGE", "ARGV0", "OWD"):   # set by the AppImage runtime
+        env.pop(name, None)
+    return env
+
+
 def ui(fn, *args):
     """Run fn(*args) once on the GLib main loop (safe to call from threads)."""
     def _call():
@@ -319,7 +341,7 @@ def java_major(exe):
         return _java_cache[exe]
     major = None
     try:
-        out = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=15)
+        out = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=15, env=host_env())
         m = re.search(r'version "(\d+)(?:\.(\d+))?', out.stderr + out.stdout)
         if m:
             major = int(m.group(1))
@@ -725,7 +747,7 @@ class ServerController:
             self._set_state(State.STOPPED)
             return False
         d = self.directory
-        env = os.environ.copy()
+        env = host_env()
         if self.is_java:
             exe, major = self.java()
             cmd = [exe, f"-Xms{int(self.cfg.get('mem_min', 1024))}M",

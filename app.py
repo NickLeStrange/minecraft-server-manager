@@ -293,17 +293,30 @@ def fmt_duration(sec):
 def launch_uri(uri, on_error=None):
     """Open a file, folder or web link in the user's default app.
 
-    The other app's output is discarded. Browsers and file managers print
-    their own messages (such as GTK's "Not loading module atk-bridge"), which
-    would otherwise appear in the terminal this app was started from.
+    xdg-open works on every desktop (it hands over to KDE's, XFCE's… own opener); gio open is
+    GNOME's and is tried next. The other app's output is discarded. Browsers and file managers
+    print their own messages (such as GTK's "Not loading module atk-bridge"), which would
+    otherwise appear in the terminal this app was started from. The opener gets
+    core.host_env(), so programs started from the AppImage don't inherit its settings.
     on_error(message) is called if it could not be opened.
     """
-    try:
-        p = subprocess.Popen(["gio", "open", uri], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-    except OSError:  # no gio command: let GTK do it
+    env = core.host_env()
+    for cmd in (["xdg-open", uri], ["gio", "open", uri]):
         try:
-            Gio.AppInfo.launch_default_for_uri(uri, None)
+            p = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            break
+        except OSError:
+            continue
+    else:  # neither command exists: let GLib do it, with the same clean environment
+        ctx = Gio.AppLaunchContext()
+        for name in set(os.environ) - set(env):
+            ctx.unsetenv(name)
+        for name, value in env.items():
+            if os.environ.get(name) != value:
+                ctx.setenv(name, value)
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, ctx)
         except GLib.Error as e:
             if on_error:
                 on_error(e.message)
@@ -2751,7 +2764,8 @@ class MainWindow(Adw.ApplicationWindow):
             """In the background: run apt and copy its output to the console."""
             p = subprocess.Popen(["pkexec", "env", "DEBIAN_FRONTEND=noninteractive",
                                   "apt-get", "install", "-y", pkg],
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                 env=core.host_env())
             for line in p.stdout:
                 ui(c.log, line.rstrip(), "sys")
             return p.wait()

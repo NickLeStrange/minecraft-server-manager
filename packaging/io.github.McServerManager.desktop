@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Minecraft Server Manager
+Comment=Set up and manage vanilla Minecraft Java and Bedrock servers
+Exec=AppRun
+Icon=io.github.McServerManager
+Terminal=false
+Categories=Game;
+StartupWMClass=io.github.McServerManager

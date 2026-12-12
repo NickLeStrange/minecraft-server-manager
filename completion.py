@@ -21,6 +21,8 @@ import zipfile
 
 from gi.repository import GLib
 
+import core
+
 CACHE_DIR = os.path.join(GLib.get_user_cache_dir(), "mc-server-manager", "commands")
 CACHE_FORMAT = 1
 
@@ -366,7 +368,7 @@ def generate_java(jar, version, java):
         cmd += ["--reports", "--output", os.path.join(tmp, "out")]
         # run in an empty folder: the generator writes logs/ and libraries/ where it runs
         subprocess.run(cmd, cwd=tmp, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       stdin=subprocess.DEVNULL, timeout=300)
+                       stdin=subprocess.DEVNULL, timeout=300, env=core.host_env())
         reports = os.path.join(tmp, "out", "reports")
         with open(os.path.join(reports, "commands.json")) as f:
             tree = _strip(json.load(f))

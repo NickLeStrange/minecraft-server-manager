@@ -260,7 +260,7 @@ footer .panel { display: inline-block; max-width: 900px; }
       <p>Tick these off as you check them. Your ticks are saved in this page.</p>
       <div class="xp"><span></span></div><div class="xp-label"></div>
       <ol class="quest" data-key="req">
-        <li><input type="checkbox" aria-label="done">A computer with <b>Ubuntu 24.04 or newer</b> (or another Linux with the GNOME desktop). The app needs Python 3, GTK 4 and libadwaita, which Ubuntu already includes.</li>
+        <li><input type="checkbox" aria-label="done">A <b>64-bit Linux computer</b>. With the <b>AppImage</b> (one file with everything included), any desktop works: GNOME, KDE Plasma, XFCE, Cinnamon, MATE and others, on Ubuntu, Fedora, Debian, Mint, Arch… To run the app from its folder instead, you need <b>Ubuntu 24.04 or newer</b> (or another Linux with Python 3, GTK 4 and libadwaita).</li>
         <li><input type="checkbox" aria-label="done">An <b>internet connection</b> to download the server software (and for friends to join over the internet).</li>
         <li><input type="checkbox" aria-label="done">Enough <b>memory (RAM)</b>: at least 4 GB in the computer; 8 GB or more is more comfortable. A small Java server uses 2–4 GB by itself.</li>
         <li><input type="checkbox" aria-label="done">A few GB of <b>free disk space</b> for worlds and backups. Worlds grow as people explore.</li>
@@ -274,6 +274,20 @@ footer .panel { display: inline-block; max-width: 900px; }
     <!-- ============================================================ -->
     <section class="panel" id="install" data-title="📦 Installing the app">
       <h2><span class="emo">📦</span> Installing the app</h2>
+      <h3>The easy way: the AppImage</h3>
+      <p>The AppImage is a single file, <code>Minecraft_Server_Manager-x86_64.AppImage</code>, that runs on any Linux desktop without installing anything else.</p>
+      <ol class="quest" data-key="install-appimage">
+        <li><input type="checkbox" aria-label="done">Put the file somewhere it can stay, for example a folder called <b>Applications</b> in your Home folder.</li>
+        <li><input type="checkbox" aria-label="done">Allow it to run: right-click it, choose <b>Properties</b> and turn on <b>Executable as Program</b> (or <b>Is executable</b>). Or, in a terminal:
+          <div class="cmd"><pre>chmod +x Minecraft_Server_Manager-x86_64.AppImage</pre><button class="btn copy">Copy</button></div></li>
+        <li><input type="checkbox" aria-label="done">Double-click it to start the app.</li>
+        <li><input type="checkbox" aria-label="done">Optional: to find the app in your list of apps, run this once in that folder:
+          <div class="cmd"><pre>./Minecraft_Server_Manager-x86_64.AppImage --install</pre><button class="btn copy">Copy</button></div>
+          (<code>--uninstall</code> removes it from the list again. Your servers and worlds are never touched.)</li>
+      </ol>
+      <div class="callout warn"><b class="t">If it doesn't start</b>Start it from a terminal to see why. If the message mentions <b>FUSE</b>, install your system's FUSE package (<code>sudo apt install fuse3</code> on Ubuntu and Debian, <code>sudo dnf install fuse</code> on Fedora), or start it with <code>--appimage-extract-and-run</code> after its name, which works without FUSE.</div>
+      <div class="callout tip"><b class="t">Java on other Linux systems</b>The app's <b>Install Java</b> button uses Ubuntu's and Debian's installer. On Fedora, Arch and others, install Java with your system's software app or package manager instead (for example <code>sudo dnf install java-25-openjdk-headless</code> on Fedora). The app tells you which version is needed.</div>
+      <h3>From the app's folder (Ubuntu)</h3>
       <ol class="quest" data-key="install">
         <li><input type="checkbox" aria-label="done">Put the app's folder somewhere it can stay, for example in your Home folder.</li>
         <li><input type="checkbox" aria-label="done">Open the folder in the Files app, right-click an empty spot and choose <b>Open in Terminal</b>.</li>
