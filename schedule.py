@@ -1,4 +1,4 @@
-"""Scheduled messages, scheduled restarts and backups.
+"""Scheduled messages, scheduled restarts and backups (making, listing, checking, restoring).
 
 Message templates are shared by all servers (AppConfig.data["templates"]). Each server's own
 plan lives in its config under "schedule":
@@ -13,6 +13,7 @@ and its backup folder and how many automatic backups to keep are "backup_dir" an
 """
 
 import fnmatch
+import glob
 import io
 import gzip
 import json
@@ -295,6 +296,15 @@ CONFIG_FILES = {
     "bedrock": ["server.properties", "allowlist.json", "permissions.json", "packetlimitconfig.json", "config"],
 }
 SETTINGS_NAME = "mc-server-manager-settings.json"
+# A small description of the backup, stored first in every archive made since restoring was added:
+# {"format", "server_id", "server_name", "edition", "world" (its path in the archive, or None),
+#  "settings" (bool), "created" (ISO time), "files", "bytes" (uncompressed size of the files)}
+INFO_NAME = "mc-server-manager-backup.json"
+# How backups are named: <server>-<kind>-<what>-<YYYYmmdd-HHMMSS>.tar.gz
+BACKUP_RE = re.compile(r"^(?P<name>.+)-(?P<kind>auto|manual|prerestore)-(?P<what>world\+settings|world|settings)"
+                       r"-(?P<stamp>\d{8}-\d{6})\.tar\.gz$")
+KIND_LABEL = {"auto": "Automatic", "manual": "Made by hand", "prerestore": "Made before a restore"}
+WHAT_LABEL = {"world+settings": "World and settings", "world": "World only", "settings": "Settings only"}
 
 
 def backup_dir(cfg):
@@ -319,9 +329,12 @@ def _walk(path, root):
                 yield p, os.path.relpath(p, root), os.path.getsize(p)
 
 
-def make_backup(ctrl, world=True, config=True, auto=True, progress=None):
+def make_backup(ctrl, world=True, config=True, auto=True, progress=None, kind=None):
     """Archive the world and/or the settings into the backup folder, check the archive, and
     (for automatic backups) remove the oldest ones beyond the number to keep.
+
+    kind names the backup in its file name: "auto" or "manual" (from auto) by default, or
+    "prerestore" for the copy made just before restoring another backup.
     Returns a short summary. Raises RuntimeError when something goes wrong."""
     cfg = ctrl.cfg
     root = ctrl.directory
@@ -348,13 +361,25 @@ def make_backup(ctrl, world=True, config=True, auto=True, progress=None):
                            f"the backup needs up to {core.fmt_bytes(total)}.")
     what = "+".join(w for w, on in (("world", world), ("settings", config)) if on)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    dest = os.path.join(dest_dir, f"{_safe(cfg['name'])}-{'auto' if auto else 'manual'}-{what}-{stamp}.tar.gz")
+    kind = kind or ("auto" if auto else "manual")
+    dest = os.path.join(dest_dir, f"{_safe(cfg['name'])}-{kind}-{what}-{stamp}.tar.gz")
     part = dest + ".part"
     expected = {}
     settings = json.dumps(cfg, indent=2).encode() if config else None
     try:
         done = 0
+        info_data = json.dumps({
+            "format": 1, "server_id": cfg.get("id"), "server_name": cfg.get("name"), "edition": cfg["type"],
+            "world": os.path.relpath(ctrl.world_dir(), root) if world else None, "settings": bool(config),
+            "created": datetime.now().isoformat(timespec="seconds"), "files": len(files), "bytes": total,
+        }, indent=2).encode()
         with tarfile.open(part, "w:gz", compresslevel=6) as tar:
+            # the description goes first, so it can be read without unpacking the whole archive
+            info = tarfile.TarInfo(INFO_NAME)
+            info.size = len(info_data)
+            info.mtime = time.time()
+            tar.addfile(info, io.BytesIO(info_data))
+            expected[INFO_NAME] = len(info_data)
             for path, arc, size in files:
                 tar.add(path, arcname=arc, recursive=False)
                 expected[arc] = os.path.getsize(path) if os.path.exists(path) else size
@@ -441,6 +466,272 @@ def prune_backups(cfg):
         except OSError:
             pass
     return removed
+
+
+def backup_folders(cfg):
+    """The folders that may hold this server's backups: the chosen one, and the server's own
+    backups folder (where backups made before a different folder was chosen still are)."""
+    own = os.path.join(cfg["dir"], "backups")
+    out = [backup_dir(cfg)]
+    if os.path.realpath(own) != os.path.realpath(out[0]):
+        out.append(own)
+    return out
+
+
+def list_backups(cfg):
+    """This server's backups, newest first.
+
+    Each is a dict: path, file (its name), kind ("auto", "manual", "prerestore"), what
+    ("world+settings", "world", "settings"), when (a datetime, from the name) and size (bytes).
+    Every backup in the server's own backups folder is the server's. A folder the user chose
+    may be shared by several servers, so there only files named after this server count.
+    """
+    own = os.path.realpath(os.path.join(cfg["dir"], "backups"))
+    safe = _safe(cfg["name"])
+    seen, out = set(), []
+    for d in backup_folders(cfg):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        shared = os.path.realpath(d) != own
+        for f in names:
+            m = BACKUP_RE.match(f)
+            if not m or (shared and m["name"] != safe):
+                continue
+            path = os.path.join(d, f)
+            real = os.path.realpath(path)
+            if real in seen or not os.path.isfile(path):
+                continue
+            seen.add(real)
+            try:
+                when = datetime.strptime(m["stamp"], "%Y%m%d-%H%M%S")
+                size = os.path.getsize(path)
+            except (ValueError, OSError):
+                continue
+            out.append({"path": path, "file": f, "kind": m["kind"], "what": m["what"],
+                        "when": when, "size": size})
+    out.sort(key=lambda b: b["when"], reverse=True)
+    return out
+
+
+def delete_backup(path):
+    """Delete a backup file for good (not to the trash, so the space is really freed)."""
+    os.remove(path)
+
+
+def _part_of(name, edition):
+    """Which part of a backup an archive member belongs to: "info" (the description), "app" (this
+    app's settings for the server, kept for reference only), "settings" or "world"."""
+    if name == INFO_NAME:
+        return "info"
+    if name == SETTINGS_NAME:
+        return "app"
+    if name.split("/", 1)[0] in CONFIG_FILES[edition]:
+        return "settings"
+    return "world"
+
+
+def _safe_rel(name):
+    """An archive member's name as a relative path, or None if it would point outside the folder
+    it's unpacked into (an absolute path or "..")."""
+    if name.startswith("/"):
+        return None
+    parts = [p for p in name.split("/") if p not in ("", ".")]
+    if not parts or ".." in parts:
+        return None
+    return os.path.join(*parts)
+
+
+def inspect_backup(path, edition, progress=None):
+    """Read a whole backup to check it before restoring, and find out what's in it.
+
+    Every file is read back (gzip checks its checksum on the way), so a damaged backup is found
+    here, before anything on the server is changed. progress(done, total) is called with the
+    compressed bytes read. Raises RuntimeError if the backup is damaged or from the other
+    edition. Returns a dict:
+      world           the world folder's path inside the archive ("world", "worlds/Bedrock
+                      level"), or None if there's no world
+      world_files, world_bytes          how many files the world has, and their size
+      settings_files  [(name, size)] of the settings files; settings_bytes their total size
+      info            the backup's description (INFO_NAME), or None for older backups
+    """
+    total = os.path.getsize(path)
+    info, files = None, []
+    try:
+        with open(path, "rb") as raw, gzip.GzipFile(fileobj=raw) as gz, \
+                tarfile.open(fileobj=gz, mode="r|") as tar:
+            for m in tar:
+                if not m.isfile():
+                    continue
+                if _safe_rel(m.name) is None:
+                    raise RuntimeError(f"The backup contains an unsafe path ({m.name}), so it won't be used.")
+                f = tar.extractfile(m)
+                n = 0
+                data = b""
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    n += len(chunk)
+                    if m.name == INFO_NAME and n < 1 << 20:
+                        data += chunk
+                    if progress:
+                        progress(raw.tell(), total)
+                if n != m.size:
+                    raise RuntimeError(f"{m.name} is damaged in the backup.")
+                if m.name == INFO_NAME:
+                    try:
+                        info = json.loads(data)
+                    except ValueError:
+                        info = None
+                files.append((m.name, m.size))
+            while gz.read(1 << 20):   # to the very end, so gzip checks the checksum
+                pass
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+        raise RuntimeError(f"The backup can't be read; it may be damaged ({e}).")
+
+    other = "Bedrock" if edition == "java" else "Java"
+    wrong_edition = RuntimeError(f"This is a backup of a {other} Edition server, so it can't be restored here.")
+    if isinstance(info, dict) and info.get("edition") and info["edition"] != edition:
+        raise wrong_edition
+    world_files = [(n, sz) for n, sz in files if _part_of(n, edition) == "world"]
+    settings_files = [(n, sz) for n, sz in files if _part_of(n, edition) == "settings"]
+    prefix = info.get("world") if isinstance(info, dict) else None
+    if world_files:
+        in_worlds = [n.startswith("worlds/") for n, _ in world_files]
+        if (edition == "bedrock" and not all(in_worlds)) or (edition == "java" and all(in_worlds)):
+            raise wrong_edition
+        if not prefix:   # older backups: the world folder is the first one (two for Bedrock: worlds/<name>)
+            depth = 2 if edition == "bedrock" else 1
+            tops = {"/".join(n.split("/")[:depth]) for n, _ in world_files}
+            if len(tops) != 1:
+                raise RuntimeError("The backup's files don't look like a single world.")
+            prefix = tops.pop()
+        if any(not n.startswith(prefix + "/") for n, _ in world_files):
+            raise RuntimeError("The backup's files don't look like a single world.")
+    return {"world": prefix if world_files else None,
+            "world_files": len(world_files), "world_bytes": sum(sz for _, sz in world_files),
+            "settings_files": settings_files, "settings_bytes": sum(sz for _, sz in settings_files),
+            "info": info}
+
+
+def _swap(new, target, old):
+    """Put the folder new in target's place. What was at target is moved to old (deleted later
+    with the temporary folder); if the move fails, the current one is put back."""
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    had = os.path.lexists(target)
+    if had:
+        os.rename(target, old)
+    try:
+        os.rename(new, target)
+    except OSError:
+        if had:
+            os.rename(old, target)
+        raise
+
+
+def restore_backup(ctrl, path, scan, world=True, settings=True, safety=True, progress=None, say=None):
+    """Restore a backup into a stopped server (runs in a worker thread).
+
+    scan is inspect_backup's result for path. world/settings choose what to restore; safety
+    first backs up what is about to be replaced (a "prerestore" backup, so the restore can be
+    undone). say(text) reports each step.
+
+    The server folder doesn't grow: the backup is unpacked into a temporary folder inside the
+    server folder (same drive, so moving is instant), then swapped in, and the replaced world is
+    deleted. Until the swap nothing on the server has changed, so a damaged archive or a full
+    disk leaves the server as it was. The world goes into the server's current world folder; if
+    the settings are restored too, into the folder the backup came from, to match the restored
+    server.properties. This app's own settings for the server are not changed.
+    Returns a short summary. Raises RuntimeError when something goes wrong.
+    """
+    root = ctrl.directory
+    edition = ctrl.cfg["type"]
+    say = say or (lambda _text: None)
+    world = world and scan["world"] is not None
+    settings = settings and bool(scan["settings_files"])
+    if not (world or settings):
+        raise RuntimeError("Nothing to restore.")
+    target = None
+    if world:
+        target = os.path.join(root, scan["world"]) if settings else ctrl.world_dir()
+        real_root = os.path.realpath(root)
+        if not os.path.realpath(target).startswith(real_root + os.sep):
+            raise RuntimeError(f"The world folder {target} is outside the server folder.")
+
+    # leftovers of a restore that was interrupted (e.g. the computer turned off)
+    for old in glob.glob(os.path.join(root, ".restore-*")):
+        shutil.rmtree(old, ignore_errors=True)
+
+    # 1. a copy of what is about to be replaced
+    if safety:
+        cur_world = world and os.path.isdir(ctrl.world_dir())
+        cur_settings = settings and any(os.path.exists(os.path.join(root, n)) for n in CONFIG_FILES[edition])
+        if cur_world or cur_settings:
+            say("Backing up the current server first, so this restore can be undone…")
+            say(make_backup(ctrl, cur_world, cur_settings, auto=False, progress=progress, kind="prerestore"))
+
+    # 2. room to unpack next to the server
+    need = (scan["world_bytes"] if world else 0) + (scan["settings_bytes"] if settings else 0)
+    free = shutil.disk_usage(root).free
+    if free < need + 50 * 1048576:
+        raise RuntimeError(f"Not enough free disk space: {core.fmt_bytes(free)} free, restoring needs about "
+                           f"{core.fmt_bytes(need + 50 * 1048576)}. Delete some old backups or other files.")
+
+    # 3. unpack into a temporary folder, then swap
+    tmp = os.path.join(root, f".restore-{uuid.uuid4().hex[:8]}")
+    os.makedirs(tmp)
+    try:
+        say("Unpacking the backup…")
+        total = os.path.getsize(path)
+        counts = {"world": 0, "settings": 0}
+        with open(path, "rb") as raw, gzip.GzipFile(fileobj=raw) as gz, \
+                tarfile.open(fileobj=gz, mode="r|") as tar:
+            for m in tar:
+                if not m.isfile():
+                    continue
+                part = _part_of(m.name, edition)
+                if part == "world" and world:
+                    rel = _safe_rel(m.name[len(scan["world"]) + 1:])
+                elif part == "settings" and settings:
+                    rel = _safe_rel(m.name)
+                else:
+                    continue
+                if rel is None:
+                    raise RuntimeError(f"The backup contains an unsafe path ({m.name}).")
+                dest = os.path.join(tmp, part, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as out:
+                    shutil.copyfileobj(tar.extractfile(m), out, 1 << 20)
+                os.chmod(dest, (m.mode & 0o777) | 0o600)
+                os.utime(dest, (m.mtime, m.mtime))
+                counts[part] += 1
+                if progress:
+                    progress(raw.tell(), total)
+            while gz.read(1 << 20):   # to the end, so gzip checks the checksum
+                pass
+        if (world and counts["world"] != scan["world_files"]) or \
+                (settings and counts["settings"] != len(scan["settings_files"])):
+            raise RuntimeError("The backup changed since it was checked. Nothing was restored.")
+
+        if world:
+            say("Putting the restored world in place…")
+            _swap(os.path.join(tmp, "world"), target, os.path.join(tmp, "old-world"))
+        if settings:
+            sdir = os.path.join(tmp, "settings")
+            for name in sorted(os.listdir(sdir)):
+                new, cur = os.path.join(sdir, name), os.path.join(root, name)
+                if os.path.isdir(new):
+                    _swap(new, cur, os.path.join(tmp, "old-" + name))
+                else:
+                    os.replace(new, cur)
+    except (tarfile.TarError, EOFError, zlib.error) as e:
+        raise RuntimeError(f"The backup can't be read; it may be damaged ({e}). Nothing was restored.")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)   # the replaced world goes with it
+    parts = " and ".join(p for p, on in (("the world", world), ("the settings", settings)) if on)
+    return f"Restored {parts} from {os.path.basename(path)}."
 
 
 # --------------------------------------------------------------------------

@@ -8,8 +8,10 @@ The other modules:
   core.py         servers themselves: download, start/stop, console, players, settings file
   packs.py        data packs, resource packs and Bedrock add-ons; shares resource packs over HTTP
   completion.py   the command box's auto-complete (command trees for Java and Bedrock)
-  schedule.py     timed messages, join messages, scheduled restarts and backups (no widgets)
+  schedule.py     timed messages, join messages, scheduled restarts; making, checking and
+                  restoring backups (no widgets)
   schedule_ui.py  the Schedule tab and its dialogs
+  restore_ui.py   the "Restore a Backup" dialog
   tray.py         the system tray icon (StatusNotifierItem over D-Bus)
 
 Threads: slow work (downloads, scanning folders, backups) runs in background threads via
@@ -37,6 +39,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa
 import completion  # noqa: E402
 import core  # noqa: E402
 import packs  # noqa: E402
+import restore_ui  # noqa: E402
 import schedule  # noqa: E402
 import schedule_ui  # noqa: E402
 import tray  # noqa: E402
@@ -1196,6 +1199,12 @@ class SettingsView(Gtk.Box):
         bb.connect("clicked", lambda *_: self.win.backup_world())
         bk.add_suffix(bb)
         g.add(bk)
+        rs = Adw.ActionRow(title="Restore a backup",
+                           subtitle="Choose one of this server's backups and put it back.")
+        rb = Gtk.Button(label="Restore…", valign=Gtk.Align.CENTER)
+        rb.connect("clicked", lambda *_: self.win.open_restore())
+        rs.add_suffix(rb)
+        g.add(rs)
         self.page.add(g)
 
     def _set_cfg(self, key, val):
@@ -2103,6 +2112,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         menu = Gio.Menu()
         menu.append("Open Server Folder", "win.open-folder")
+        menu.append("Restore a Backup…", "win.restore")
         menu.append("Remove Server from List…", "win.remove-server")
         menu.append("Force Kill Server", "win.kill-server")
         bg = Gio.Menu()
@@ -2114,6 +2124,7 @@ class MainWindow(Adw.ApplicationWindow):
         menu.append_section(None, info)
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
         for name, cb in (("open-folder", lambda *_: self.ctrl and open_path(self.ctrl.directory)),
+                         ("restore", lambda *_: self.open_restore()),
                          ("remove-server", lambda *_: self.remove_server()),
                          ("kill-server", lambda *_: self.kill_server()),
                          ("help", lambda *_: open_guide(self)),
@@ -2475,7 +2486,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_status()
             self.refresh_players()
         elif what == "progress":
-            self.detail_lbl.set_text(f"Downloading… {data[2]}")
+            self.detail_lbl.set_text(f"{ctrl.busy_label or 'Working'}… {data[2]}")
         elif what == "info":
             self.refresh_status()
             self.settings.load(ctrl, force=True)
@@ -2573,6 +2584,25 @@ class MainWindow(Adw.ApplicationWindow):
                                  done):
                 start()
         ctrl.restart(between=between)
+
+    def open_restore(self):
+        """Open the "Restore a Backup" dialog for the selected server."""
+        if not self.ctrl:
+            return self.toast("Set up a server first.")
+        restore_ui.RestoreDialog(self, self.ctrl).present(self)
+
+    def restored(self, ctrl, ok, res):
+        """A restore finished: say so, and show the restored world's size and settings."""
+        name = ctrl.cfg["name"]
+        self.toast(f"{name}: backup restored." if ok else f"{name}: restore failed: {res}")
+        if ctrl is self.ctrl:
+            self._size_next = 0          # measure the restored world now
+            self.settings.load(ctrl, force=True)
+            self.packs_view.refresh()
+
+    def open_folder(self, path):
+        """Open a folder in the file manager."""
+        open_path(path)
 
     def open_backups(self):
         """Open the selected server's backup folder (creating it if needed)."""

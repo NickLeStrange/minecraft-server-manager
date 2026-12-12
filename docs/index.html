@@ -487,6 +487,7 @@ footer .panel { display: inline-block; max-width: 900px; }
         <tr class="ed java"><td><span class="chip java">Java</span> Java executable</td><td>Leave it empty. The app finds Java by itself.</td></tr>
         <tr><td>Update server software</td><td>Downloads the newest official version. <b>Back up first!</b> (See <a href="#backups">Backups &amp; updates</a>.)</td></tr>
         <tr><td>Back up world and settings</td><td>Saves a checked copy of your world and settings. See <a href="#backups">Backups &amp; updates</a>.</td></tr>
+        <tr><td>Restore a backup</td><td>Puts one of the server's backups back. See <a href="#restore">Restoring a backup</a>.</td></tr>
       </table>
       <h3>Server settings (General and Advanced)</h3>
       <p>These are the server's own settings, stored in a file called <code>server.properties</code>. They appear after the server has been started once, because that's when the file is created. Switches are on/off settings, lists offer choices, and number boxes have <b>−</b> and <b>+</b> buttons.</p>
@@ -735,12 +736,33 @@ footer .panel { display: inline-block; max-width: 900px; }
       <h2><span class="emo">💾</span> Backups &amp; updates</h2>
       <ul>
         <li><b>Back up world and settings</b> (Settings tab, or <b>Back up now</b> on the Schedule tab) saves a checked <code>.tar.gz</code> copy of your world and server settings into the backup folder. Stop the server first, so the world is fully saved. The app can also back up by itself when it restarts the server: see <a href="#schedule">Messages, restarts &amp; backups</a>.</li>
-        <li><b>Restoring a backup:</b> stop the server, then open the <code>.tar.gz</code> file with the Files app. Inside, things are laid out just like in the server folder, so copy the world folder (and any settings files you want back) into the server folder, replacing what's there. Then start the server.</li>
+        <li><b>Restoring a backup:</b> use <b>Restore a Backup</b> in the app, explained just below.</li>
         <li><b>Update server software</b> downloads the newest version. Your world, settings and packs are kept, but you can't go back to the old version with that world, so <b>back up first</b>.</li>
         <li class="ed java"><span class="chip java">Java</span> Data packs are kept inside the world folder, so they're in your backups too.</li>
         <li><b>☰ → Open Server Folder</b> shows all the server's files.</li>
         <li><b>☰ → Remove Server from List</b> only removes it from the app. Its files and worlds stay on your computer.</li>
       </ul>
+    </section>
+
+    <!-- ============================================================ -->
+    <section class="panel" id="restore" data-title="⏪ Restoring a backup">
+      <h2><span class="emo">⏪</span> Restoring a backup</h2>
+      <p>Did a creeper wreck your base, or did a change go wrong? Put the server back to how it was in a backup.</p>
+      <ol class="quest" data-key="restore">
+        <li><input type="checkbox" aria-label="done">Open <b>☰ → Restore a Backup…</b>. (There's also a <b>Restore…</b> button in the Settings tab and in the backup part of the Schedule tab.)</li>
+        <li><input type="checkbox" aria-label="done">If you have more than one server, check that the right one is chosen under <b>Server</b> at the top. You only ever see that server's own backups.</li>
+        <li><input type="checkbox" aria-label="done">Find the backup you want. Each one shows the <b>date and time</b> it was made, its <b>size</b>, how it was made (automatically, by hand, or just before a restore), and whether it has the world, the settings or both. Click <b>Restore…</b>.</li>
+        <li><input type="checkbox" aria-label="done">The app reads the whole backup to check it's complete and undamaged. Nothing on your server changes yet.</li>
+        <li><input type="checkbox" aria-label="done">Choose what to put back: <b>the world</b>, <b>the server settings</b>, or both.</li>
+        <li><input type="checkbox" aria-label="done">Leave <b>Back up the current server first</b> on. Then you can undo the restore: your server as it is now shows up in the list as <b>Made before a restore</b>.</li>
+        <li><input type="checkbox" aria-label="done">Click <b>Restore This Backup</b>, read what will happen, and confirm.</li>
+      </ol>
+      <figure><img src="img/restore-list.png" alt="The Restore a Backup window listing a server's backups"><figcaption>The server's backups, newest first, with their date, time and size. The bin button deletes a backup for good, to free up space.</figcaption></figure>
+      <figure><img src="img/restore-choices.png" alt="Choosing what to restore"><figcaption>After the check: choose what to restore, keep a copy of the server as it is now, and see how much disk space is needed.</figcaption></figure>
+      <div class="callout warn"><b class="t">Restoring replaces things</b>The world (and settings) you have now are replaced by the backup's. If you turn off <b>Back up the current server first</b>, there's no way back: the last question warns you about that, and its button says <b>Replace for Good</b>.</div>
+      <div class="callout tip"><b class="t">Is the server running?</b>That's fine. The app tells the players, stops the server, restores the backup and starts it again. If anything goes wrong, the server starts again with the world it had.</div>
+      <div class="callout tip"><b class="t">Disk space</b>The backup is unpacked next to your server and then swapped in, and the old world is deleted, so your server folder doesn't grow. The app shows how much free space is needed while it works, and won't start if there isn't enough. To make room, delete old backups in the list with the bin button.</div>
+      <p>Only the world and the server's settings files are restored. The app's own options for the server (memory, schedules, backup folder) aren't changed.</p>
     </section>
 
     <!-- ============================================================ -->

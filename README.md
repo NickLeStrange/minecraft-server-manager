@@ -105,6 +105,14 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
     `world_resource_packs.json`. Changes apply after a restart.
 - **Maintenance:** update the server to the newest release (worlds and settings are
   kept) and back up the world (`backups/*.tar.gz`).
+- **Restore a backup:** ☰ → Restore a Backup… lists the selected server's backups (date,
+  time, size, kind, contents; a drop-down switches server), checks the chosen one by reading
+  it back in full, then restores the world and/or settings. It can back up the current server
+  first (a "before restore" backup, so a restore can be undone), shows the disk space needed,
+  and asks for confirmation. The backup is unpacked inside the server folder and swapped in,
+  and the replaced world is deleted, so the folder doesn't grow and a failure leaves the
+  server unchanged. A running server is stopped and started again around the restore.
+  Backups can be deleted from the list to free space.
 
 Servers go in `~/MinecraftServers/<name>` by default. The app's list of servers is in
 `~/.config/mc-server-manager/servers.json`.
@@ -127,8 +135,9 @@ the docstring at the top of each file.
 | `core.py` | The servers themselves: downloading, starting and stopping, console output, players, `server.properties`. No widgets. |
 | `packs.py` | Data packs, resource packs and Bedrock add-ons. It also shares a resource pack with players over HTTP. |
 | `completion.py` | Auto-complete in the command box, for both Java and Bedrock. |
-| `schedule.py` | Timed messages, join messages, scheduled restarts and backups. No widgets. |
+| `schedule.py` | Timed messages, join messages, scheduled restarts, and making, checking and restoring backups. No widgets. |
 | `schedule_ui.py` | The Schedule tab and its dialogs. |
+| `restore_ui.py` | The "Restore a Backup" dialog. |
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |
 

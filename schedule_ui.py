@@ -981,6 +981,11 @@ class ScheduleView(Gtk.Box):
         nb.connect("clicked", lambda *_: self.win.backup_world())
         now.add_suffix(nb)
         g.add(now)
+        rs = Adw.ActionRow(title="Restore a backup", subtitle="Choose one of this server's backups and put it back.")
+        rb = Gtk.Button(label="Restore…", valign=Gtk.Align.CENTER)
+        rb.connect("clicked", lambda *_: self.win.open_restore())
+        rs.add_suffix(rb)
+        g.add(rs)
         self.page.add(g)
 
     def _choose_folder(self, row):

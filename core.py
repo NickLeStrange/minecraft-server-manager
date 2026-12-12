@@ -630,6 +630,7 @@ class ServerController:
         self._listeners = []
         self._restart_pending = False
         self._between = None      # run between stopping and starting again (e.g. a backup)
+        self.busy_label = None    # what the current run_busy job is doing ("Restoring backup")
         self._user_stop = False
         self._bedrock_list_names_next = False
         self._crash_times = deque(maxlen=5)
@@ -1068,6 +1069,7 @@ class ServerController:
         """Run fn(progress_cb) in a thread while the server is marked busy."""
         if self.proc is not None or self.state == State.BUSY:
             return False
+        self.busy_label = label
         self._set_state(State.BUSY)
         self.info(label + "…")
         last = [0.0]
