@@ -384,8 +384,12 @@ def generate_java(jar, version, java):
             lists.setdefault(k, v)
         lists.setdefault("dimension", ["overworld", "the_nether", "the_end"])
         os.makedirs(CACHE_DIR, exist_ok=True)
-        for old in glob.glob(os.path.join(CACHE_DIR, f"java-{re.escape(version or 'unknown')}-*.json")):
-            os.remove(old)
+        # older caches of this version (for a jar that has since been replaced)
+        prefix = os.path.basename(out).rsplit("-", 2)[0]   # "java-<version>"
+        mine = re.compile(re.escape(prefix) + r"-\d+-\d+\.json")
+        for f in os.listdir(CACHE_DIR):
+            if mine.fullmatch(f) and f != os.path.basename(out):
+                os.remove(os.path.join(CACHE_DIR, f))
         with open(out + ".tmp", "w") as f:
             json.dump({"format": CACHE_FORMAT, "tree": tree, "lists": lists}, f)
         os.replace(out + ".tmp", out)

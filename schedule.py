@@ -12,7 +12,6 @@ plan lives in its config under "schedule":
 and its backup folder and how many automatic backups to keep are "backup_dir" and "backup_keep".
 """
 
-import fnmatch
 import glob
 import io
 import gzip
@@ -445,16 +444,22 @@ def verify_backup(path, expected):
 def prune_backups(cfg):
     """Delete this server's oldest automatic backups beyond the number to keep.
 
-    Only files named "<server>-auto-…tar.gz" are ever deleted, so manual backups and anything
-    else in the folder are safe. Returns how many were removed.
+    Only files named "<server>-auto-…tar.gz" (with exactly this server's name) are ever deleted,
+    so manual backups, other servers' backups and anything else in the folder are safe. Returns how many were removed.
     """
     keep = int(cfg.get("backup_keep", 10))
     if keep <= 0:
         return 0
     d = backup_dir(cfg)
-    pattern = f"{_safe(cfg['name'])}-auto-*.tar.gz"
+    safe = _safe(cfg["name"])
+
+    def mine_auto(f):
+        """True for this server's automatic backups (the name must match exactly, so another
+        server called e.g. "Survival-auto" sharing the folder is never touched)."""
+        m = BACKUP_RE.match(f)
+        return bool(m) and m["name"] == safe and m["kind"] == "auto"
     try:
-        mine = [os.path.join(d, f) for f in os.listdir(d) if fnmatch.fnmatch(f, pattern)]
+        mine = [os.path.join(d, f) for f in os.listdir(d) if mine_auto(f)]
     except OSError:
         return 0
     mine.sort(key=os.path.getmtime, reverse=True)
@@ -748,6 +753,7 @@ class _ServerState:
         self.warned = set()
         self.counted = set()
         self.last_fire = 0.0
+        self.last_error = None    # the last problem reported, so it isn't repeated every tick
 
 
 class Scheduler:
@@ -1010,4 +1016,8 @@ class Scheduler:
                 self._tick_restart(ctrl, now)
                 self._tick_messages(ctrl, now)
             except Exception as e:   # a bad setting must never stop the app's timer
-                ctrl.info(f"Schedule problem: {e}")
+                # report each problem once, not four times a second
+                msg = f"Schedule problem: {e}"
+                if self._st(ctrl).last_error != msg:
+                    self._st(ctrl).last_error = msg
+                    ctrl.info(msg)

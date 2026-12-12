@@ -6,6 +6,7 @@ server.properties. No GTK widgets live here; UI updates are delivered on the
 GLib main loop through listener callbacks.
 """
 
+import contextlib
 import ctypes
 import glob
 import hashlib
@@ -125,21 +126,25 @@ def download(url, dest, progress=None, sha1=None):
     """
     tmp = dest + ".part"
     h = hashlib.sha1()
-    with _open(url, 60) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            chunk = r.read(1 << 16)
-            if not chunk:
-                break
-            f.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
-            if progress:
-                progress(done, total)
-    if sha1 and h.hexdigest() != sha1:
-        os.remove(tmp)
-        raise RuntimeError("Downloaded file failed its checksum check. Please try again.")
+    try:
+        with _open(url, 60) as r, open(tmp, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                f.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+        if sha1 and h.hexdigest() != sha1:
+            raise RuntimeError("Downloaded file failed its checksum check. Please try again.")
+    except BaseException:
+        with contextlib.suppress(OSError):   # don't leave a half-downloaded file behind
+            os.remove(tmp)
+        raise
     os.replace(tmp, dest)
 
 
@@ -184,8 +189,10 @@ def install_java(cfg, version_id, meta_url, progress, eula):
     cfg["java_major"] = meta.get("javaVersion", {}).get("majorVersion")
 
 
-# Bedrock settings files an update must not overwrite (the zip contains default copies).
-BEDROCK_PRESERVE = {"server.properties", "allowlist.json", "permissions.json", "whitelist.json"}
+# Bedrock settings files an update must not overwrite (the zip contains default copies). Files
+# under config/ are kept too, the same files a backup counts as the server's settings.
+BEDROCK_PRESERVE = {"server.properties", "allowlist.json", "permissions.json", "whitelist.json",
+                    "packetlimitconfig.json"}
 
 
 def install_bedrock(cfg, url, progress, update=False):
@@ -206,7 +213,7 @@ def install_bedrock(cfg, url, progress, update=False):
                 target = os.path.realpath(os.path.join(d, name))
                 if not target.startswith(root + os.sep):
                     continue  # unsafe path inside the archive
-                if update and os.path.exists(target) and name in BEDROCK_PRESERVE:
+                if update and os.path.exists(target) and (name in BEDROCK_PRESERVE or name.startswith("config/")):
                     continue
                 if name.startswith("worlds/"):
                     continue
@@ -513,7 +520,7 @@ class PropertiesFile:
         if self.exists():
             shutil.copy2(self.path, self.path + ".bak")
         for k, v in changes.items():
-            enc = _jescape(v) if self.java else v.replace("\n", " ")
+            enc = _jescape(v) if self.java else " ".join(v.splitlines())
             line = f"{k}={enc}"
             if k in self.index:
                 self.lines[self.index[k]] = line
@@ -542,7 +549,9 @@ class AppConfig:
         self.data = {"servers": [], "selected": None}
         try:
             with open(CONFIG_FILE) as f:
-                self.data.update(json.load(f))
+                loaded = json.load(f)
+            if isinstance(loaded, dict) and isinstance(loaded.get("servers", []), list):
+                self.data.update(loaded)
         except (OSError, ValueError):
             pass
 
@@ -596,11 +605,16 @@ def _child_setup():
 
 
 # Patterns for the console lines that tell us what the server is doing.
-RE_JAVA_DONE = re.compile(r"\]: Done \(")
-RE_JAVA_JOIN = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) joined the game$")
-RE_JAVA_LEAVE = re.compile(r"\]: (?:System chat: )?([A-Za-z0-9_.]{1,17}) left the game$")
-RE_JAVA_LIST = re.compile(r"There are (\d+) of a max of (\d+) players online:\s*(.*)$")
-RE_JAVA_STOPPING = re.compile(r"\]: Stopping (the )?server")
+# Java patterns are anchored to the start of the server's own log line, "[12:00:00] [Server
+# thread/INFO]: ". Player chat is logged with that prefix too, but always continues with "<name>",
+# "[Not Secure] <name>" or "* name", so a player can't fake an event by typing its text in chat.
+_JAVA_INFO = r"^\[\d{2}:\d{2}:\d{2}\] \[[^\]<>]+/INFO\]: (?:System chat: )?"
+RE_JAVA_DONE = re.compile(_JAVA_INFO + r"Done \(")
+RE_JAVA_JOIN = re.compile(_JAVA_INFO + r"([A-Za-z0-9_.]{1,17}) joined the game$")
+RE_JAVA_LEAVE = re.compile(_JAVA_INFO + r"([A-Za-z0-9_.]{1,17}) left the game$")
+RE_JAVA_LIST = re.compile(_JAVA_INFO + r"There are (\d+) of a max of (\d+) players online:\s*(.*)$")
+RE_JAVA_STOPPING = re.compile(_JAVA_INFO + r"Stopping (the )?server")
+# Bedrock servers don't print chat to the console, so these can search the whole line.
 RE_BED_DONE = re.compile(r"Server started\.")
 RE_BED_JOIN = re.compile(r"Player connected: (.+?), xuid")
 RE_BED_LEAVE = re.compile(r"Player disconnected: (.+?), xuid")
@@ -676,7 +690,10 @@ class ServerController:
 
     def required_java(self):
         """The Java version this server's Minecraft version needs (from Mojang's version info)."""
-        return self.cfg.get("java_major") or 21
+        try:
+            return int(self.cfg.get("java_major") or 21)
+        except (TypeError, ValueError):
+            return 21
 
     def java(self):
         """(path, major version) of the Java to run this server with."""
@@ -751,8 +768,10 @@ class ServerController:
         env = host_env()
         if self.is_java:
             exe, major = self.java()
-            cmd = [exe, f"-Xms{int(self.cfg.get('mem_min', 1024))}M",
-                   f"-Xmx{int(self.cfg.get('mem_max', 2048))}M"]
+            mem_max = int(self.cfg.get("mem_max", 2048))
+            # Java refuses to start if the starting memory is more than the maximum.
+            mem_min = min(int(self.cfg.get("mem_min", 1024)), mem_max)
+            cmd = [exe, f"-Xms{mem_min}M", f"-Xmx{mem_max}M"]
             if major and major >= 24:
                 # Java 24+ warns at every start that libraries bundled with the server
                 # (JNA, JOML) use native access and sun.misc.Unsafe. Allow both quietly.
@@ -795,7 +814,8 @@ class ServerController:
 
         echo=True also shows it in the app's console. Returns False if the server isn't running.
         """
-        command = command.strip()
+        # One command per call: a line break would make the server run a second command.
+        command = " ".join(command.splitlines()).strip()
         if not command:
             return False
         if self.proc is None or self.proc.poll() is not None:

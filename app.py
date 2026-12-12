@@ -814,7 +814,10 @@ class CommandBar(Gtk.Box):
         if re.search(r"<[a-z][a-z ]*>", text):
             self.win.toast("Fill in the highlighted <fields> first.")
             return
-        if text.lstrip("/").split()[0] == "stop":
+        words = text.lstrip("/").split()
+        if not words:
+            return
+        if words[0] == "stop":
             ctrl.stop()
         elif not ctrl.send(text):
             return
@@ -2724,7 +2727,8 @@ class MainWindow(Adw.ApplicationWindow):
             r = Adw.ActionRow(title=name)
             r.set_use_markup(False)
             r.add_prefix(Gtk.Image(icon_name="avatar-default-symbolic"))
-            q = f'"{name}"' if " " in name else name
+            # Bedrock gamertags can have spaces: quote them (a quote in a name would end the quoting)
+            q = f'"{name.replace(chr(34), "")}"' if " " in name else name
             for label, cmd, destructive in (
                     ("Op", f"op {q}", False),
                     ("Kick", f"kick {q}", True),

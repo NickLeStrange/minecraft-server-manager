@@ -121,6 +121,14 @@ def remove_path(path):
         os.remove(path)
 
 
+def _clear(path):
+    """Delete a leftover file or folder at path (a half-finished copy from an earlier attempt)."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
 def _inside(path, folder):
     """True if path is the folder itself or somewhere inside it (after following links)."""
     p, f = os.path.realpath(path), os.path.realpath(folder)
@@ -356,6 +364,11 @@ def _bedrock_manifest(src):
     """
     m = _loads(src.read("manifest.json"))
     h = m["header"]
+    uuid = str(h["uuid"]).strip().lower()
+    # The uuid becomes part of a folder name and goes into the world's pack lists, so only a real
+    # uuid is accepted (anything else could, for example, point outside the packs folder).
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", uuid):
+        raise ValueError(f"the pack's uuid “{h['uuid']}” is not valid")
     types = {str(mod.get("type", "")).lower() for mod in m.get("modules", []) if isinstance(mod, dict)}
     if "resources" in types:
         kind = RESOURCE
@@ -364,7 +377,7 @@ def _bedrock_manifest(src):
     else:
         kind = None
     return {
-        "uuid": str(h["uuid"]).lower(),
+        "uuid": uuid,
         "version": _version_list(h.get("version", [1, 0, 0])),
         "name": _lang(src, h.get("name", "")) or src.label,
         "desc": _lang(src, h.get("description", "")),
@@ -474,7 +487,7 @@ def sync_level_dat(world, present):
         _nbt_write(check, 10, root)
         if bytes(check) != raw:
             raise ValueError("it could not be read back exactly")
-    except (OSError, EOFError, ValueError, IndexError, struct.error, gzip.BadGzipFile) as e:
+    except (OSError, EOFError, ValueError, IndexError, RecursionError, struct.error, gzip.BadGzipFile) as e:
         raise PackError(f"level.dat was left unchanged: {e}") from e
     data = _nbt_child(root, "Data", 10)
     dps = _nbt_child(data, "DataPacks", 10) if data is not None else None
@@ -529,6 +542,7 @@ class PackHost:
         class Handler(BaseHTTPRequestHandler):
             """Answers each download request from a player's game."""
             server_version = "MinecraftServerManager"
+            timeout = 60   # drop connections that stall, so they can't pile up
 
             def do_HEAD(self):
                 """Some clients ask for the size first."""
@@ -655,8 +669,7 @@ class PackManager:
         target = self.disabled_dir() if was_off else self.datapack_dir()
         os.makedirs(target, exist_ok=True)
         tmp = os.path.join(target, f".{name}.part")
-        if os.path.isdir(tmp):
-            shutil.rmtree(tmp)
+        _clear(tmp)
         if whole_zip:
             shutil.copyfile(src.zpath, tmp)
         else:
@@ -872,8 +885,7 @@ class PackManager:
                     f"{safe_name(info['name'])}_{info['uuid'][:8]}"
                 os.makedirs(pdir, exist_ok=True)
                 tmp = os.path.join(pdir, f".{folder}.part")
-                if os.path.isdir(tmp):
-                    shutil.rmtree(tmp)
+                _clear(tmp)
                 src.copy_dir(tmp)
                 if old:
                     old_path = os.path.join(self.pack_dir(old["kind"]), old["folder"])

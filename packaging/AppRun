@@ -56,11 +56,19 @@ bundle GIO_MODULE_DIR "$U/lib/gio/modules"
 
 # Image loaders (for SVG icons). Their cache must hold absolute paths, and the AppImage is
 # mounted at a different place each run, so it's written fresh at every start.
-cache_dir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}"
-loaders="$cache_dir/mcsm-pixbuf-loaders-$(id -u).cache"
+# The list says which program code to load, so it goes in a folder only this user can write to
+# (never a shared place like /tmp, where another user could swap in their own list). It's
+# written to a temporary name and then renamed, so two copies starting at once can't mix.
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mc-server-manager"
+mkdir -p "$cache_dir" && chmod 700 "$cache_dir" 2>/dev/null || true
+loaders="$cache_dir/pixbuf-loaders.cache"
 moddir="$(ls -d "$U"/lib/gdk-pixbuf-2.0/*/loaders 2>/dev/null | head -n 1)"
-if [ -n "$moddir" ] && GDK_PIXBUF_MODULEDIR="$moddir" "$U/bin/gdk-pixbuf-query-loaders" > "$loaders" 2>/dev/null; then
+if [ -n "$moddir" ] && [ -d "$cache_dir" ] && [ -O "$cache_dir" ] &&
+   GDK_PIXBUF_MODULEDIR="$moddir" "$U/bin/gdk-pixbuf-query-loaders" > "$loaders.$$" 2>/dev/null &&
+   mv -f "$loaders.$$" "$loaders"; then
   bundle GDK_PIXBUF_MODULE_FILE "$loaders"
+else
+  rm -f "$loaders.$$" 2>/dev/null || true
 fi
 
 # HTTPS certificates: the system's (which may include a company's own), else the bundled ones.
