@@ -28,6 +28,7 @@ case "$1" in
     icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
     mkdir -p "$apps" "$icons"
     cp "$HERE/$APP_ID.svg" "$icons/$APP_ID.svg"
+    touch "${icons%/scalable/apps}"   # tells the desktop the icons changed
     sed -e "s|^Exec=.*|Exec=\"$target\"|" -e "s|^Icon=.*|Icon=$APP_ID|" \
         "$HERE/$APP_ID.desktop" > "$apps/$APP_ID.desktop"
     command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
@@ -40,6 +41,13 @@ case "$1" in
     echo "Removed Minecraft Server Manager from the application menu (your servers are untouched)."
     exit 0 ;;
 esac
+
+# Added to the menu with --install? Keep its icon up to date after the AppImage is replaced.
+icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+if [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_ID.desktop" ] && [ -f "$icons/$APP_ID.svg" ] \
+   && ! cmp -s "$HERE/$APP_ID.svg" "$icons/$APP_ID.svg"; then
+  { cp "$HERE/$APP_ID.svg" "$icons/$APP_ID.svg" && touch "${icons%/scalable/apps}"; } 2>/dev/null || true
+fi
 
 # bundle NAME VALUE: set NAME for the bundled libraries, remembering the user's own value.
 MCSM_BUNDLE_VARS=""

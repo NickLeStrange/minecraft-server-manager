@@ -268,6 +268,10 @@ def install_release(kind, source):
             if os.path.isdir(docs) and not os.path.islink(docs):
                 shutil.copytree(docs, os.path.join(app, "docs"), symlinks=True,
                                 ignore=lambda d, names: [n for n in names if os.path.islink(os.path.join(d, n))])
+            page = os.path.join(source, "portal")
+            if os.path.isdir(page) and not os.path.islink(page):
+                shutil.copytree(page, os.path.join(app, "portal"), symlinks=True,
+                                ignore=lambda d, names: [n for n in names if os.path.islink(os.path.join(d, n))])
             py = shutil.which("python3") or "/usr/bin/python3"
             p = subprocess.run([py, "-c", "import gi; gi.require_version('GLib', '2.0')"], capture_output=True)
             if p.returncode != 0:

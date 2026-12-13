@@ -60,6 +60,20 @@ APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "index.html")
 
+
+def _icon_file():
+    """The app's icon (packaging/ when run from its folder; the AppImage keeps it in
+    usr/share/icons, next to the app's own usr/share/mc-server-manager)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for p in (os.path.join(here, "packaging", APP_ID + ".svg"),
+              os.path.join(here, os.pardir, "icons", "hicolor", "scalable", "apps", APP_ID + ".svg")):
+        if os.path.isfile(p):
+            return os.path.normpath(p)
+    return None
+
+
+ICON_FILE = _icon_file()
+
 CSS = """
 .state-pill { border-radius: 999px; padding: 6px 16px; font-weight: 800; }
 .state-stopped { background: alpha(currentColor, 0.12); }
@@ -2999,7 +3013,7 @@ class MainWindow(Adw.ApplicationWindow):
     def about(self):
         """Show the About dialog."""
         d = Adw.AboutDialog(application_name=APP_NAME, version="1.0",
-                            application_icon="applications-games",
+                            application_icon=APP_ID,
                             comments="Set up and manage vanilla Minecraft Java and Bedrock servers.\n"
                                      "Not an official Minecraft product. Not approved by or associated "
                                      "with Mojang or Microsoft.")
@@ -3032,8 +3046,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _enable_tray(self):
         """Show the tray icon; closing/minimizing then hides the window instead."""
         if not self.tray:
-            self.tray = tray.TrayIcon(APP_ID, APP_NAME, "applications-games", self.toggle_window,
-                                      self._tray_menu, on_lost=self._tray_lost)
+            self.tray = tray.TrayIcon(APP_ID, APP_NAME, APP_ID, self.toggle_window,
+                                      self._tray_menu, on_lost=self._tray_lost, icon_file=ICON_FILE)
             self.tray.start()
         self.tray_action.set_state(GLib.Variant.new_boolean(True))
         self._tray_summary = None
@@ -3234,6 +3248,10 @@ class App(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.set_accels_for_action("win.help", ["F1"])
+        if ICON_FILE:   # so the app finds its icon even when it isn't installed in a theme
+            Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(
+                os.path.dirname(ICON_FILE))
+        Gtk.Window.set_default_icon_name(APP_ID)
 
     def do_activate(self):
         """Create the window the first time (connecting to the background service, which is

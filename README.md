@@ -267,6 +267,7 @@ the docstring at the top of each file.
 | `restore_ui.py` | The "Restore a Backup" dialog. |
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |
+| `packaging/` | The AppImage build, its start script and desktop entry, and the app icon (`io.github.McServerManager.svg`, an original pixel-art face). The portal (`portal/icon.svg`) and the guide (`docs/img/icon.svg`) keep copies of it; `tests/test_icon.py` checks they match. |
 
 The window never changes a server itself. It asks the service to run an action (such as
 `server.start` or `backups.restore`) and shows the events the service sends back (console

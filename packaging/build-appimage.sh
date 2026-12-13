@@ -66,9 +66,11 @@ cp -r "$ROOT/portal" "$U/share/mc-server-manager/portal"
 cp "$PKG/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
 cp "$PKG/$APP_ID.desktop" "$PKG/$APP_ID.svg" "$APPDIR/"
-mkdir -p "$U/share/applications" "$U/share/icons/hicolor/scalable/apps"
+cp "$PKG/$APP_ID.png" "$APPDIR/.DirIcon"     # the picture file managers show for the AppImage
+mkdir -p "$U/share/applications" "$U/share/icons/hicolor/scalable/apps" "$U/share/icons/hicolor/256x256/apps"
 cp "$PKG/$APP_ID.desktop" "$U/share/applications/"
 cp "$PKG/$APP_ID.svg" "$U/share/icons/hicolor/scalable/apps/"
+cp "$PKG/$APP_ID.png" "$U/share/icons/hicolor/256x256/apps/"
 
 # Fonts: use the computer's own fonts and font settings.
 mkdir -p "$U/etc/fonts"

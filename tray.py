@@ -10,6 +10,38 @@ import os
 
 from gi.repository import Gio, GLib
 
+
+def icon_pixmaps(path, sizes=(16, 22, 24, 32, 48, 64)):
+    """The icon file drawn at several sizes, as StatusNotifierItem pictures: (width, height,
+    ARGB pixels in network byte order). Empty if it can't be drawn."""
+    try:
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+    except (ImportError, ValueError):
+        return []
+    out = []
+    for n in sizes:
+        try:
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_size(path, n, n)
+        except GLib.Error:
+            return []
+        if not pb.get_has_alpha():
+            pb = pb.add_alpha(False, 0, 0, 0)
+        w, h, stride = pb.get_width(), pb.get_height(), pb.get_rowstride()
+        data = pb.get_pixels()
+        argb = bytearray(w * h * 4)
+        for y in range(h):
+            row = data[y * stride:y * stride + w * 4]
+            o = y * w * 4
+            argb[o + 0:o + w * 4:4] = row[3::4]   # alpha
+            argb[o + 1:o + w * 4:4] = row[0::4]   # red
+            argb[o + 2:o + w * 4:4] = row[1::4]   # green
+            argb[o + 3:o + w * 4:4] = row[2::4]   # blue
+        out.append((w, h, bytes(argb)))
+    return out
+
+
 # The tray host's D-Bus name and path, and where our icon and its menu are published.
 WATCHER = "org.kde.StatusNotifierWatcher"
 WATCHER_PATH = "/StatusNotifierWatcher"
@@ -132,11 +164,16 @@ class TrayIcon:
     stops showing tray icons (for example the extension was turned off).
     """
 
-    def __init__(self, app_id, title, icon_name, on_activate, menu_items, on_lost=None):
+    def __init__(self, app_id, title, icon_name, on_activate, menu_items, on_lost=None,
+                 icon_file=None):
         """app_id: a short id for the desktop. title: the name shown. icon_name: an icon from the
-        icon theme. See the class text for the callbacks.
+        icon theme. icon_file: the icon as a file, also sent as pictures for tray hosts that
+        can't find icon_name (it isn't installed when the app runs from its folder). See the
+        class text for the callbacks.
         """
         self.app_id, self.title, self.icon_name = app_id, title, icon_name
+        self.icon_dir = os.path.dirname(icon_file) if icon_file else ""
+        self.pixmaps = icon_pixmaps(icon_file) if icon_file else []
         self.on_activate, self.menu_items, self.on_lost = on_activate, menu_items, on_lost
         self.tooltip = title
         self.bus = None
@@ -235,8 +272,8 @@ class TrayIcon:
             "Status": GLib.Variant("s", "Active"),
             "WindowId": GLib.Variant("i", 0),
             "IconName": GLib.Variant("s", self.icon_name),
-            "IconThemePath": GLib.Variant("s", ""),
-            "IconPixmap": GLib.Variant("a(iiay)", []),
+            "IconThemePath": GLib.Variant("s", self.icon_dir),
+            "IconPixmap": GLib.Variant("a(iiay)", self.pixmaps),
             "OverlayIconName": GLib.Variant("s", ""),
             "OverlayIconPixmap": GLib.Variant("a(iiay)", []),
             "AttentionIconName": GLib.Variant("s", ""),
