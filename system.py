@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import pwd
+import re
 import shutil
 import socket
 import stat
@@ -66,6 +67,15 @@ CADDY_PIN = "/etc/apt/preferences.d/caddy-stable"
 CADDY_ORIGIN = "dl.cloudsmith.io"
 CADDY_REPO = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
 CADDY_SITE_DIR = "/etc/caddy/mc-server-manager"
+CADDYFILE = "/etc/caddy/Caddyfile"
+CADDY_MARK = "# Written by Minecraft Server Manager."
+CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+PORTAL_GROUP = "mcsm-portal"            # Caddy and the service: who may use the portal's socket
+PORTAL_FILE = ETC + "/portal.json"
+PORTAL_CA = ETC + "/portal-ca.crt"      # Caddy's root certificate, for the owner to put on devices
+PORTAL_SOCKET = RUN_DIR + "/portal/portal.sock"
+DEFAULT_PORT = 8443
+PRIVATE_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 
 
 class Fail(Exception):
@@ -129,11 +139,13 @@ def write_json(path, data, mode=0o644, uid=0, gid=0):
 
 
 def code_id(app_dir):
-    """The fingerprint of the app's code (the same as service.code_id)."""
+    """The fingerprint of the app's code and portal pages (the same as service.code_id)."""
     h = hashlib.sha256()
-    for f in sorted(glob.glob(os.path.join(app_dir, "*.py"))):
+    base = app_dir
+    files = glob.glob(os.path.join(base, "*.py")) + glob.glob(os.path.join(base, "portal", "*"))
+    for f in sorted(files, key=lambda x: os.path.relpath(x, base)):
         with open(f, "rb") as fh:
-            h.update(os.path.basename(f).encode() + b"\0" + fh.read())
+            h.update(os.path.relpath(f, base).encode() + b"\0" + fh.read())
     return h.hexdigest()[:16]
 
 
@@ -333,6 +345,8 @@ Wants=network-online.target
 Type=simple
 User={SYSTEM_USER}
 Group={SYSTEM_USER}
+# lets the service hand the web portal's socket to Caddy (and nobody else)
+SupplementaryGroups={PORTAL_GROUP}
 ExecStart={OPT}/current/run-service
 Environment=HOME={DATA} XDG_CONFIG_HOME={DATA}/.config XDG_CACHE_HOME={DATA}/.cache
 Environment=XDG_DATA_HOME={DATA}/.local/share MCSM_SYSTEM=1 MCSM_SERVERS_DIR={SERVERS} MCSM_SPOOL={SPOOL}
@@ -386,7 +400,9 @@ def check_runs(rid):
 
 
 def write_system_files():
-    """The polkit rule and the systemd service."""
+    """The polkit rule, the portal's group and the systemd service."""
+    if subprocess.run(["getent", "group", PORTAL_GROUP], capture_output=True).returncode != 0:
+        run(["groupadd", "--system", PORTAL_GROUP])
     os.makedirs(os.path.dirname(POLICY_FILE), exist_ok=True)
     with open(POLICY_FILE, "w") as f:
         f.write(POLICY)
@@ -519,12 +535,22 @@ def install_caddy():
     caddyfile = "/etc/caddy/Caddyfile"
     if os.path.exists(caddyfile) and not os.path.exists(caddyfile + ".before-mc-server-manager"):
         shutil.copy2(caddyfile, caddyfile + ".before-mc-server-manager")
-    with open(caddyfile, "w") as f:
-        f.write("# Written by Minecraft Server Manager. The portal's site is in the file below once it's\n"
-                "# turned on. The original file is kept as Caddyfile.before-mc-server-manager.\n"
-                f"import {CADDY_SITE_DIR}/*.caddy\n")
+    write_caddyfile()
     say("  Caddy is installed and switched off (the web portal isn't turned on yet).")
     return False
+
+
+def write_caddyfile():
+    """Caddy's main settings: no admin interface (nothing on this computer can reconfigure
+    Caddy behind the app's back), no changes to the system's trusted certificates, nothing on
+    port 80 (no HTTP redirects: only the portal's own port is opened), and the portal's site
+    from its own file."""
+    with open(CADDYFILE, "w") as f:
+        f.write(f"{CADDY_MARK} The portal's site is in the file below once it's turned on.\n"
+                "# The original file is kept as Caddyfile.before-mc-server-manager.\n"
+                "{\n\tadmin off\n\tskip_install_trust\n\tauto_https disable_redirects\n}\n\n"
+                f"import {CADDY_SITE_DIR}/*.caddy\n")
+    os.chmod(CADDYFILE, 0o644)
 
 
 def wait_for_service(expect):
@@ -731,6 +757,11 @@ def cmd_uninstall(_args):
         os.remove(ucfg + ".moved-to-system")
 
     say(f"STEP 3/{steps}: Removing Caddy and the portal's web settings")
+    portal = load_json(PORTAL_FILE, {}) or {}
+    if portal.get("enabled") and portal.get("port"):
+        firewall(portal["port"], False)
+    if info.get("caddy_preinstalled") is False:
+        run(["systemctl", "disable", "--now", "caddy"], check=False)
     if info.get("caddy_preinstalled") is False and shutil.which("apt-get"):
         run(["apt-get", "remove", "-y", "caddy"], check=False, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
         for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN):
@@ -749,8 +780,174 @@ def cmd_uninstall(_args):
     shutil.rmtree(ETC, ignore_errors=True)
     shutil.rmtree(DATA, ignore_errors=True)
     run(["userdel", SYSTEM_USER], check=False)
+    run(["groupdel", PORTAL_GROUP], check=False)
     shutil.rmtree(OPT, ignore_errors=True)
     say(f"DONE: Remote access is removed. Your servers are back in {home}.")
+
+
+# --------------------------------------------------------------------------
+# The web portal
+# --------------------------------------------------------------------------
+
+def host_names():
+    """The names and addresses the portal can be reached at: this computer's name on the home
+    network (name.local), localhost, and its current home-network IPv4 addresses."""
+    names = [socket.gethostname().split(".")[0].lower() + ".local", "localhost"]
+    out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        parts = line.split()
+        if "inet" in parts:
+            ip = parts[parts.index("inet") + 1].split("/")[0]
+            if ip.startswith(("10.", "192.168.")) or re.match(r"172\.(1[6-9]|2\d|3[01])\.", ip):
+                names.append(ip)
+    seen = []
+    for n in names:
+        if n not in seen and re.fullmatch(r"[a-z0-9.-]{1,253}", n):
+            seen.append(n)
+    return seen
+
+
+def site_text(port, names):
+    """The Caddy site for the portal."""
+    addrs = ", ".join(f"https://{n}:{port}" for n in names)
+    return f"""{CADDY_MARK} The web portal, turned on in the app (☰ → Remote Access…).
+{addrs} {{
+\ttls internal
+\t# home network only
+\t@outside not remote_ip private_ranges
+\tabort @outside
+\trequest_body {{
+\t\tmax_size 1100MB
+\t}}
+\theader {{
+\t\tStrict-Transport-Security "max-age=31536000"
+\t\t-Server
+\t}}
+\treverse_proxy unix/{PORTAL_SOCKET} {{
+\t\theader_up X-Real-IP {{remote_host}}
+\t\tflush_interval -1
+\t}}
+}}
+"""
+
+
+def firewall(port, allow):
+    """If the ufw firewall is on, let (or stop letting) the home network reach the portal."""
+    if not shutil.which("ufw"):
+        return
+    st = subprocess.run(["ufw", "status"], capture_output=True, text=True).stdout
+    if "Status: active" not in st:
+        return
+    for net in PRIVATE_NETS:
+        cmd = ["ufw"] + ([] if allow else ["delete"]) + ["allow", "from", net, "to", "any", "port", str(port),
+                                                          "proto", "tcp", "comment", "Minecraft Server Manager portal"]
+        run(cmd, check=False)
+
+
+def check_portal(port):
+    """Ask the portal for its page through Caddy, trusting only Caddy's own certificate."""
+    import http.client
+    import ssl
+    ctx = ssl.create_default_context(cafile=PORTAL_CA)
+    end = time.time() + 30
+    err = None
+    while time.time() < end:
+        try:
+            c = http.client.HTTPSConnection("localhost", port, context=ctx, timeout=10)
+            c.request("GET", "/")
+            r = c.getresponse()
+            body = r.read(4096)
+            if r.status == 200 and b"<html" in body.lower():
+                return
+            err = f"it answered {r.status}"
+        except (OSError, ssl.SSLError, http.client.HTTPException) as e:
+            err = str(e)
+        time.sleep(1)
+    run(["journalctl", "-u", "caddy", "-n", "20", "--no-pager"], check=False)
+    raise Fail(f"The portal didn't answer through Caddy ({err}).")
+
+
+def cmd_portal_on(args):
+    """Turn the web portal on (or refresh its addresses): Caddy's site, its certificate, the
+    firewall, then the service starts answering."""
+    o = owner()
+    info = installed_by(o)
+    port = args.port
+    if not 1024 <= port <= 65535:
+        raise Fail("Choose a port from 1024 to 65535.")
+    if not shutil.which("caddy"):
+        raise Fail("Caddy isn't installed.")
+    steps = 4
+    say(f"STEP 1/{steps}: Writing Caddy's settings")
+    old = load_json(PORTAL_FILE, {}) or {}
+    if old.get("enabled") and old.get("port") != port:
+        firewall(old.get("port"), False)
+    try:
+        with open(CADDYFILE) as f:
+            ours = f.read().startswith(CADDY_MARK)
+    except OSError:
+        ours = False
+    if not ours:
+        if info.get("caddy_preinstalled"):
+            raise Fail(f"Caddy was already set up on this computer before, so its settings weren't changed. Add "
+                       f"the line  import {CADDY_SITE_DIR}/*.caddy  to {CADDYFILE} and try again.")
+        write_caddyfile()
+    names = host_names()
+    os.makedirs(CADDY_SITE_DIR, exist_ok=True)
+    with open(CADDY_SITE_DIR + "/portal.caddy", "w") as f:
+        f.write(site_text(port, names))
+    os.chmod(CADDY_SITE_DIR + "/portal.caddy", 0o644)
+    run(["caddy", "validate", "--config", CADDYFILE, "--adapter", "caddyfile"])
+    write_json(PORTAL_FILE, {"enabled": True, "port": port, "names": names,
+                             "changed": time.strftime("%Y-%m-%dT%H:%M:%S")}, 0o644)
+
+    say(f"STEP 2/{steps}: Starting the portal in the background service")
+    try:
+        if ask_service("portal.apply", who=o.pw_name) is not True:
+            raise Fail("The background service couldn't start the portal. Update remote access first "
+                       "(☰ → Remote Access… → Update), then try again.")
+    except OSError:
+        raise Fail("The background service isn't running.") from None
+
+    say(f"STEP 3/{steps}: Starting Caddy")
+    run(["usermod", "-a", "-G", PORTAL_GROUP, "caddy"])
+    run(["systemctl", "enable", "caddy"])
+    run(["systemctl", "restart", "caddy"])
+    firewall(port, True)
+    end = time.time() + 30
+    while not os.path.exists(CADDY_CA) and time.time() < end:
+        time.sleep(0.5)
+    if not os.path.exists(CADDY_CA):
+        raise Fail("Caddy didn't make its certificate.")
+    shutil.copyfile(CADDY_CA, PORTAL_CA)
+    os.chmod(PORTAL_CA, 0o644)
+
+    say(f"STEP 4/{steps}: Checking the portal answers")
+    check_portal(port)
+    say("DONE: The portal is on at " + "  or  ".join(f"https://{n}:{port}" for n in names[:1] + names[2:3]))
+
+
+def cmd_portal_off(_args):
+    """Turn the web portal off: Caddy stops, the service stops answering, everyone is signed out."""
+    o = owner()
+    info = installed_by(o)
+    old = load_json(PORTAL_FILE, {}) or {}
+    say("STEP 1/2: Stopping Caddy")
+    if os.path.exists(CADDY_SITE_DIR + "/portal.caddy"):
+        os.remove(CADDY_SITE_DIR + "/portal.caddy")
+    if info.get("caddy_preinstalled"):
+        run(["systemctl", "restart", "caddy"], check=False)     # someone else's Caddy: just drop our site
+    else:
+        run(["systemctl", "disable", "--now", "caddy"], check=False)
+    if old.get("port"):
+        firewall(old["port"], False)
+    write_json(PORTAL_FILE, dict(old, enabled=False, changed=time.strftime("%Y-%m-%dT%H:%M:%S")), 0o644)
+    say("STEP 2/2: Stopping the portal in the background service")
+    try:
+        ask_service("portal.apply", who=o.pw_name)
+    except OSError:
+        pass
+    say("DONE: The portal is off.")
 
 
 # What the app may ask for through `call` (changes to portal users and settings, which need the
@@ -798,10 +995,14 @@ def main():
     sub.add_parser("uninstall")
     sub.add_parser("check")
     sub.add_parser("call")
+    p = sub.add_parser("portal-on")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    sub.add_parser("portal-off")
     args = ap.parse_args()
     os.umask(0o022)
     try:
-        {"install": cmd_install, "update": cmd_update, "uninstall": cmd_uninstall, "check": cmd_check, "call": cmd_call}[args.cmd](args)
+        {"install": cmd_install, "update": cmd_update, "uninstall": cmd_uninstall, "check": cmd_check, "call": cmd_call,
+         "portal-on": cmd_portal_on, "portal-off": cmd_portal_off}[args.cmd](args)
     except Fail as e:
         say(f"FAILED: {e}")
         return 1

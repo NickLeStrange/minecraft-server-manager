@@ -798,6 +798,46 @@ footer .panel { display: inline-block; max-width: 900px; }
     </section>
 
     <!-- ============================================================ -->
+    <section class="panel" id="web-portal" data-title="🌐 The web portal">
+      <h2><span class="emo">🌐</span> The web portal</h2>
+      <p>The web portal lets you, and the people you choose, look after the servers from a web browser on a phone, tablet or another computer <b>in your home</b>. It does what the app does: start and stop servers, watch the console and send commands, change settings, add packs, make and restore backups, and set up messages and restarts. Each person only sees and does what you allow.</p>
+
+      <h3>Turning it on</h3>
+      <ol>
+        <li>Set up remote access first (see <a href="#running">Running your server</a>), and add at least one <b>portal user</b>.</li>
+        <li>In <b>☰ → Remote Access…</b>, click <b>Turn On…</b> next to <b>Web portal</b>. The portal uses port <b>8443</b> unless you choose another. Your computer asks for your password.</li>
+        <li>When it's done, the dialog shows the <b>addresses</b> to open, such as <code>https://mycomputer.local:8443</code>. The name ending in <code>.local</code> keeps working even if your computer's address on the network changes.</li>
+      </ol>
+      <p>Only devices on your home network can open the portal: anything from outside is turned away. <b>Turn Off…</b> stops it again and signs everyone out.</p>
+
+      <h3>Trusting the portal on each device</h3>
+      <p>The portal's connection is encrypted with a certificate your computer made for itself. Browsers don't know it yet, so they show a warning until you install the certificate <b>once on each device</b>. Do this rather than clicking past the warning: then your browser can tell the real portal from a fake one.</p>
+      <p>In <b>☰ → Remote Access…</b>, click <b>Save…</b> next to <b>The portal's certificate</b>, then copy the file to the device (by email to yourself, a USB stick or a cloud folder) and:</p>
+      <ul>
+        <li><b>iPhone or iPad:</b> open the file, then go to <b>Settings → Profile Downloaded → Install</b>. Then go to <b>Settings → General → About → Certificate Trust Settings</b> and switch it on.</li>
+        <li><b>Android:</b> <b>Settings → Security → More security settings → Install a certificate → CA certificate</b> (the words vary a little between phones), and choose the file.</li>
+        <li><b>Windows:</b> double-click the file, click <b>Install Certificate…</b>, choose <b>Current User</b>, then <b>Place all certificates in the following store → Trusted Root Certification Authorities</b>.</li>
+        <li><b>Mac:</b> double-click the file to add it to <b>Keychain Access</b>, double-click the certificate there, open <b>Trust</b> and choose <b>Always Trust</b>.</li>
+        <li><b>Firefox</b> (on any computer) keeps its own list: <b>Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import</b>, and tick <b>Trust this CA to identify websites</b>.</li>
+      </ul>
+
+      <h3>Signing in</h3>
+      <p>Open the address and type your <b>user name and password</b>, then the <b>6-digit code</b> from your authenticator app. The first time, if your authenticator app wasn't set up when your account was made, the portal shows a QR code to scan first. After 30 minutes without using the portal you're signed out (and always after 12 hours). Use <b>Sign Out</b> on a shared device.</p>
+      <div class="callout tip"><b class="t">Code not accepted?</b>Check the time on your phone is set automatically: the codes depend on the clock. Use the newest code, and don't use the same code twice.</div>
+
+      <h3>Using it</h3>
+      <ul>
+        <li><b>Servers</b> on the left show which are running and how many people are playing. Click one to open it.</li>
+        <li><b>Console</b> shows the server's messages as they happen. Type a command at the bottom (if you may send commands). Players are listed on the right, with buttons for the commands you're allowed.</li>
+        <li><b>Status</b> shows CPU and memory use and the world's size. <b>Settings</b>, <b>Packs</b>, <b>Backups</b> and <b>Schedule</b> work like the tabs in the app.</li>
+        <li><b>Packs → Add packs</b> uploads pack files from the device you're using.</li>
+        <li>Under <b>Manage</b>: set up new servers, edit the message templates, manage users and see the activity log, if you're allowed.</li>
+        <li><b>Account</b> shows what you may do, and lets you change your password. You're signed out everywhere afterwards and sign in with the new one.</li>
+        <li><b>Help</b> opens this guide.</li>
+      </ul>
+      <div class="callout note"><b class="t">Managing users from the portal</b>People allowed to <b>manage portal users</b> can add, change and remove users in the portal without your computer's password. They can only give the permissions, servers and commands they have themselves, and can't change anyone who has more. Users they add set up their authenticator app at their first sign-in.</div>
+    </section>
+
     <section class="panel" id="faq" data-title="🛠️ Troubleshooting">
       <h2><span class="emo">🛠️</span> Troubleshooting</h2>
       <p>First, look at the <b>Console</b> tab: red lines usually explain the problem.</p>

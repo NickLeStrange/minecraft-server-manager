@@ -64,12 +64,14 @@ def install_info():
 
 
 def code_id():
-    """A fingerprint of the app's code. The app compares it with the running service's, so a
+    """A fingerprint of the app's code and the portal's pages. The app compares it with the running service's, so a
     service left running from before an update is replaced by the new one."""
     h = hashlib.sha256()
-    for f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "*.py"))):
+    base = os.path.dirname(os.path.abspath(__file__))
+    files = glob.glob(os.path.join(base, "*.py")) + glob.glob(os.path.join(base, "portal", "*"))
+    for f in sorted(files, key=lambda x: os.path.relpath(x, base)):
         with open(f, "rb") as fh:
-            h.update(os.path.basename(f).encode() + b"\0" + fh.read())
+            h.update(os.path.relpath(f, base).encode() + b"\0" + fh.read())
     return h.hexdigest()[:16]
 
 
@@ -254,6 +256,7 @@ class Service:
         self.jobs = 0
         self.idle_since = time.monotonic()
         self.stopping = False
+        self.portal = None
         self.host = actions.Host(self.broadcast)
         self.host.service = self
         path = socket_path()
@@ -281,6 +284,26 @@ class Service:
         for sig in (signal.SIGTERM, signal.SIGINT):
             add_signal(GLib.PRIORITY_HIGH, sig, self._on_signal)
         print(f"Service started (pid {os.getpid()}), listening on {path}", flush=True)
+        if SYSTEM:
+            self.apply_portal()
+
+    def apply_portal(self):
+        """Start or stop the web portal to match its settings (/etc/mc-server-manager/portal.json,
+        written by the set-up helper). Returns True if it's running."""
+        import portal
+        want = bool(portal.read_config().get("enabled"))
+        if want and self.portal is None:
+            p = portal.Portal(self.host, os.path.join(SYSTEM_RUN_DIR, "portal", "portal.sock"))
+            try:
+                p.start()
+                self.portal = p
+            except (OSError, RuntimeError) as e:
+                print(f"The web portal couldn't start: {e}", flush=True)
+        elif not want and self.portal is not None:
+            self.portal.stop()
+            self.portal = None
+            print("Web portal stopped.", flush=True)
+        return self.portal is not None
 
     def _accept(self):
         """Accept thread: take connections from this user only."""
@@ -319,13 +342,12 @@ class Service:
 
     def broadcast(self, ev):
         """Send an event to every window allowed to see it."""
-        sid = ev.get("id") if ev.get("ev") in ("server", "cfg", "stats", "notice") else None
         for c in list(self.conns):
-            if sid is None or c.session.can("view", sid):
-                if ev.get("ev") == "tick" and c.session.servers is not None:
-                    c.send(dict(ev, sched={k: v for k, v in ev["sched"].items() if k in c.session.servers}))
-                else:
-                    c.send(ev)
+            out = actions.event_for(c.session, ev)
+            if out is not None:
+                c.send(out)
+        if self.portal is not None:
+            self.portal.broadcast(ev)
 
     def busy(self):
         """True while windows are connected, servers run or jobs are being done."""
@@ -360,6 +382,8 @@ class Service:
         try:
             self.sock.close()
             os.unlink(socket_path())
+            if self.portal is not None:
+                self.portal.stop()
         except OSError:
             pass
 
@@ -394,6 +418,14 @@ def _service_identify(host, _c, p, ctx):
         raise actions.ActionError("Bad user name.")
     ctx.session.name = f"{who} (desktop, password confirmed)"
     return True
+
+
+@actions.action("portal.apply", "view", server=False)
+def _portal_apply(host, _c, _p, ctx):
+    """For the set-up helper (root only): start or stop the portal to match its settings."""
+    if not ctx.session.root or not SYSTEM:
+        raise actions.ActionError("You don't have permission to do that.")
+    return host.service.apply_portal()
 
 
 @actions.action("service.stop", actions.LOCAL, server=False)

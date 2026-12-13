@@ -67,6 +67,14 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   originals are deleted), and installs Caddy from its official repository, switched off.
   Every change asks for the system password (pkexec with a polkit rule). It can be
   removed again, which puts the servers back in your home folder.
+- **Web portal:** turned on from ☰ → Remote Access… (password each time). Caddy serves it
+  over HTTPS with its own certificate (exported for installing on devices), on the home
+  network only, with no admin API and nothing on port 80. It passes requests to the service
+  over a Unix socket only Caddy's group can open. The page (`portal/`) uses the same actions
+  as the app, live events over Server-Sent Events, strict security headers and no outside
+  scripts. Sign-in is password then authenticator code; sessions are HttpOnly, Secure,
+  SameSite=Strict cookies that end after 30 idle minutes. `tests/test_parity.py` fails if
+  the app gains an action the portal can't use.
 - **Portal users (☰ → Remote Access…):** the people who'll sign in to the web portal, each
   with a password (scrypt hash, at least 12 characters) and an authenticator app (TOTP codes,
   set up with a QR code), and their own permissions: what they may do, which servers, and
@@ -154,6 +162,9 @@ the docstring at the top of each file.
 | `client.py` | The window's connection to the service, and mirrors of the servers that the window shows. |
 | `system.py` | Sets up and removes remote access (the system user, the systemd service, moving the servers, Caddy). Runs as root through pkexec, using only Python's standard library. |
 | `remote_ui.py` | The "Remote Access" dialog. |
+| `portal.py` | The web portal's server side, inside the service: sign-in, sessions, the live events, uploads and the page's files. |
+| `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. Run `python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |

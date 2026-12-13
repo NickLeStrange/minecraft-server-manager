@@ -131,6 +131,23 @@ class Session:
         return word in self.commands
 
 
+def upload_prefix(session):
+    """The start of the name of the incoming folders a portal session's uploads go in."""
+    return f"web-{session.id}-"
+
+
+def event_for(session, ev):
+    """The event as this session may see it, or None if it's about a server it can't see."""
+    sid = ev.get("id") if ev.get("ev") in ("server", "cfg", "stats", "notice") else None
+    if sid is not None and not session.can("view", sid):
+        return None
+    if ev.get("ev") == "servers" and "added" in ev and not session.can("view", ev["added"]["cfg"]["id"]):
+        return None
+    if ev.get("ev") == "tick" and session.servers is not None:
+        return dict(ev, sched={k: v for k, v in ev["sched"].items() if k in session.servers})
+    return ev
+
+
 def owner_session(name="desktop"):
     """A session for the desktop app's owner: every permission except changing portal users,
     which goes through the set-up helper so the owner's password is asked each time."""
@@ -280,6 +297,15 @@ def _entry_id(m):
     if not isinstance(mid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", mid):
         raise ActionError("A schedule entry has a bad id.")
     return mid
+
+
+# What the portal's pages need to know to show the same choices as the app
+CONSTS = {
+    "units": [u[0] for u in S.UNITS],
+    "colors": [{"id": c[0], "hex": c[2], "label": c[3]} for c in S.COLORS],
+    "styles": S.STYLES, "show": [list(x) for x in S.SHOW], "placeholders": [list(x) for x in S.PLACEHOLDERS],
+    "perms": PERMS, "states": {"active": list(State.ACTIVE)},
+}
 
 
 # --------------------------------------------------------------------------
@@ -616,7 +642,8 @@ class Host:
         return {"servers": [self.snapshot(c) for c in self.visible(ctx.session)],
                 "templates": self.cfg.data["templates"],
                 "perms": sorted(ctx.session.perms), "user": ctx.session.name,
-                "servers_dir": core.DEFAULT_SERVERS_DIR, "system": SYSTEM, "spool": SPOOL}
+                "servers_dir": core.DEFAULT_SERVERS_DIR, "system": SYSTEM, "spool": SPOOL,
+                "consts": CONSTS}
 
     @action("versions.java", "create", server=False, job=True)
     def _versions_java(self, _c, _p, ctx):
@@ -1015,14 +1042,25 @@ class Host:
         rec = self._bedrock_item(c, p.get("uuid"))
         return self._bedrock_op(c, lambda: c.packs.remove_bedrock(rec["uuid"]), f"{rec['name']} removed")
 
-    @action("packs.import", LOCAL, job=True)
+    @action("packs.import", "packs", job=True)
     def _packs_import(self, c, p, ctx):
-        """Add pack files or folders, given as paths on this computer (desktop app only)."""
+        """Add pack files or folders. The desktop app gives paths on this computer; the portal
+        gives the files it received (each in a folder of the incoming folder named for the
+        signed-in session, so nobody can import someone else's upload or any other file)."""
         self._busy_guard(c)
         paths = p.get("paths")
         if not isinstance(paths, list) or not paths or not all(isinstance(x, str) for x in paths):
             raise ActionError("No files given.")
         drop = None
+        if not ctx.session.can(LOCAL):
+            if not SYSTEM:
+                raise ActionError("Adding packs from the portal needs remote access to be set up.")
+            prefix = upload_prefix(ctx.session)
+            real_spool = os.path.realpath(SPOOL)
+            for x in paths:
+                rel = os.path.relpath(os.path.realpath(x), real_spool)
+                if rel.startswith("..") or not rel.split(os.sep)[0].startswith(prefix) or os.sep not in rel:
+                    raise ActionError("Files to add must be ones you uploaded.")
         if SYSTEM:
             # the window copies the files into one new folder in the incoming folder first
             if not all(inside(x, SPOOL) and os.path.realpath(x) != os.path.realpath(SPOOL) for x in paths):
@@ -1366,6 +1404,19 @@ class Host:
     def _users_delete(self, _c, p, ctx):
         """Remove a user (they're signed out everywhere)."""
         self.users.delete(self._target(ctx.session, p))
+        return True
+
+    @action("account.password", "view", server=False)
+    def _account_password(self, _c, p, ctx):
+        """A portal user changes their own password (current_password, password). They're
+        signed out everywhere, this browser included, and sign in again with the new one."""
+        name = ctx.session.user
+        if name is None:
+            raise ActionError("Only portal users have a portal password.")
+        cur = p.get("current_password")
+        if self._store().check_password(name, cur if isinstance(cur, str) else "") is None:
+            raise ActionError("Your current password isn't right.")
+        self.users.set_password(name, p.get("password"))
         return True
 
     @action("audit.list", "audit", server=False)

@@ -31,6 +31,18 @@ from core import State  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 HELPER = "/opt/mc-server-manager/mcsm-admin"
 PKEXEC_CANCELLED = (126, 127)     # the password dialog was closed, or the password refused
+PORTAL_FILE = "/etc/mc-server-manager/portal.json"
+PORTAL_CA = "/etc/mc-server-manager/portal-ca.crt"
+
+
+def _portal_config():
+    """The portal's settings ({"enabled", "port", "names"}), or {}."""
+    import json
+    try:
+        with open(PORTAL_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def _source():
@@ -192,10 +204,7 @@ class RemoteAccessDialog(Adw.Dialog):
         g.add(up)
         page.add(g)
 
-        p = Adw.PreferencesGroup(title="Web portal")
-        p.add(_row("Off", "Turning the portal on comes in the next update of the app. You can already add the "
-                   "people who'll use it below.", "network-offline-symbolic"))
-        page.add(p)
+        page.add(self._portal_group(outdated))
 
         page.add(users_ui.UsersGroup(self))
         a = Adw.PreferencesGroup()
@@ -217,6 +226,101 @@ class RemoteAccessDialog(Adw.Dialog):
         r.add(rr)
         page.add(r)
         self._push(page, "Remote Access")
+
+    # ---- the web portal ------------------------------------------------------------
+    def _portal_group(self, outdated):
+        """The portal's state, its addresses, and turning it on or off."""
+        cfg = _portal_config()
+        p = Adw.PreferencesGroup(title="Web portal")
+        if cfg.get("enabled"):
+            port = cfg.get("port", 8443)
+            names = cfg.get("names") or []
+            shown = [n for n in names if n != "localhost"]
+            st = _row("On", "Open one of these addresses in a web browser on a device in your home:\n"
+                      + "\n".join(f"https://{n}:{port}" for n in shown), "network-wireless-symbolic")
+            st.set_subtitle_selectable(True)
+            off = Gtk.Button(label="Turn Off…", valign=Gtk.Align.CENTER)
+            off.connect("clicked", lambda *_: self._confirm_portal_off())
+            st.add_suffix(off)
+            p.add(st)
+            cert = _row("The portal's certificate",
+                        "Install this file once on each phone, tablet or computer you'll use, so its browser trusts "
+                        "the portal (otherwise it shows a warning). The user guide explains how for each kind of "
+                        "device.", "security-high-symbolic")
+            b = Gtk.Button(label="Save…", valign=Gtk.Align.CENTER, sensitive=os.path.exists(PORTAL_CA))
+            b.connect("clicked", lambda *_: self._save_cert())
+            cert.add_suffix(b)
+            p.add(cert)
+            again = _row("Addresses changed?", "If this computer got a new address on your network, refresh them. "
+                         f"The name {shown[0] if shown else 'name.local'} keeps working either way.",
+                         "view-refresh-symbolic")
+            rb = Gtk.Button(label="Refresh…", valign=Gtk.Align.CENTER)
+            rb.connect("clicked", lambda *_: self._portal_on(port))
+            again.add_suffix(rb)
+            p.add(again)
+        else:
+            st = _row("Off", "When it's on, the people you add below can look after the servers from a web browser "
+                      "on your home network, with their password and authenticator app.", "network-offline-symbolic")
+            on = Gtk.Button(label="Turn On…", valign=Gtk.Align.CENTER, sensitive=not outdated)
+            on.add_css_class("suggested-action")
+            on.connect("clicked", lambda *_: self._confirm_portal_on(cfg.get("port", 8443)))
+            st.add_suffix(on)
+            p.add(st)
+            if outdated:
+                p.add(_row("Update the background service first (above).", "", "dialog-information-symbolic"))
+        return p
+
+    def _confirm_portal_on(self, port):
+        """Ask (with the port), then turn the portal on."""
+        d = Adw.AlertDialog.new("Turn the web portal on?",
+                                "Caddy starts showing the portal on your home network only; devices elsewhere are "
+                                "turned away. You'll be asked for your password.")
+        spin = Adw.SpinRow.new_with_range(1024, 65535, 1)
+        spin.set_title("Port")
+        spin.set_value(port)
+        box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        box.add_css_class("boxed-list")
+        box.append(spin)
+        d.set_extra_child(box)
+        d.add_response("cancel", "Cancel")
+        d.add_response("ok", "Turn On")
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        d.set_close_response("cancel")
+        d.connect("response", lambda _d, r: r == "ok" and self._portal_on(int(spin.get_value())))
+        d.present(self)
+
+    def _portal_on(self, port):
+        """Run the helper's portal-on."""
+        self._run(["pkexec", HELPER, "portal-on", "--port", str(port)], "Turning the Portal On", restart=False)
+
+    def _confirm_portal_off(self):
+        """Ask, then turn the portal off."""
+        d = Adw.AlertDialog.new("Turn the web portal off?", "Everyone signed in is signed out, and Caddy stops. "
+                                "You'll be asked for your password.")
+        d.add_response("cancel", "Cancel")
+        d.add_response("ok", "Turn Off")
+        d.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_close_response("cancel")
+        d.connect("response", lambda _d, r: r == "ok" and self._run(["pkexec", HELPER, "portal-off"],
+                                                                    "Turning the Portal Off", restart=False))
+        d.present(self)
+
+    def _save_cert(self):
+        """Save Caddy's root certificate where the owner chooses."""
+        fd = Gtk.FileDialog(title="Save the Portal's Certificate", initial_name="minecraft-server-manager-portal.crt")
+
+        def done(dlg, res):
+            """Copy it there."""
+            try:
+                f = dlg.save_finish(res)
+            except GLib.Error:
+                return
+            try:
+                shutil.copyfile(PORTAL_CA, f.get_path())
+                self.win.toast("Saved. Now install it on your devices (see the user guide).")
+            except OSError as e:
+                self.win.toast(f"Couldn't save it: {e}")
+        fd.save(self.win, None, done)
 
     def _confirm_update(self):
         """Ask, then update the system service to this app's version."""
@@ -267,9 +371,10 @@ class RemoteAccessDialog(Adw.Dialog):
         tv.set_content(page)
         self.nav.push(Adw.NavigationPage(title=title, child=tv))
 
-    def _run(self, cmd, title, cleanup=None):
+    def _run(self, cmd, title, cleanup=None, restart=True):
         """Run system.py through pkexec and show its progress. When it's done (or fails), the app
-        restarts to connect to whichever service now has the servers."""
+        restarts to connect to whichever service now has the servers (restart=False: the dialog
+        just shows the new state)."""
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=18, margin_bottom=18,
                       margin_start=18, margin_end=18)
         self.step = Gtk.Label(label="Waiting for your password…", xalign=0, wrap=True)
@@ -281,9 +386,10 @@ class RemoteAccessDialog(Adw.Dialog):
         self.log = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR, cursor_visible=False)
         sw.set_child(self.log)
         box.append(sw)
-        self.finish_btn = Gtk.Button(label="Restart the App", halign=Gtk.Align.CENTER, sensitive=False)
+        self.finish_btn = Gtk.Button(label="Restart the App" if restart else "Done", halign=Gtk.Align.CENTER,
+                                     sensitive=False)
         self.finish_btn.add_css_class("pill")
-        self.finish_btn.connect("clicked", lambda *_: self._restart_app())
+        self.finish_btn.connect("clicked", lambda *_: self._restart_app() if restart else self._reopen())
         box.append(self.finish_btn)
         tv = Adw.ToolbarView()
         tv.add_top_bar(Adw.HeaderBar(show_back_button=False, show_end_title_buttons=False))
@@ -334,6 +440,11 @@ class RemoteAccessDialog(Adw.Dialog):
         elif line.startswith("FAILED: "):
             self._result = False
             self.step.set_text("It didn't work: " + line[8:])
+
+    def _reopen(self):
+        """Show the dialog again from the start, with the new state."""
+        self.close()
+        RemoteAccessDialog(self.win).present(self.win)
 
     def _restart_app(self):
         """Start the app again, so it connects to the service that now has the servers."""
