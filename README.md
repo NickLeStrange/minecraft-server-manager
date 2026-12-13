@@ -1,9 +1,82 @@
+<div align="center">
+
+<img src="packaging/io.github.McServerManager.svg" width="96" alt="">
+
 # Minecraft Server Manager
 
-A GTK4 / libadwaita desktop app for Ubuntu that sets up and runs the official
-vanilla Minecraft dedicated servers (Java Edition and Bedrock Edition).
+**Set up and run official Minecraft servers on Linux, for Java Edition and Bedrock Edition.**<br>
+A friendly desktop app, plus a web portal for looking after your servers from any phone or computer at home.
 
-## Run
+![Linux](https://img.shields.io/badge/Linux-x86--64-2d2d2d?logo=linux&logoColor=white)
+![GTK 4](https://img.shields.io/badge/GTK_4-libadwaita-4a86cf?logo=gnome&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3-3776ab?logo=python&logoColor=white)
+![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
+
+[Highlights](#highlights) · [Screenshots](#screenshots) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
+
+<br>
+
+<img src="docs/img/console.png" width="860" alt="The app's console tab: a running Java server with its live log, players online, uptime and graphs of CPU and memory use">
+
+</div>
+
+## Highlights
+
+- 🧱 **One-click servers:** pick Java or Bedrock and a version. The app downloads the official server from Mojang and gets it ready.
+- 🖥️ **Live console:** coloured log, about 35 ready-made commands with fill-in fields, and auto-complete as you type.
+- 👥 **Players:** see who's online, and op, kick or ban them with one click.
+- 📦 **Packs made easy:** drop in data packs, resource packs and Bedrock add-ons. The app works out what each one is and puts it in the right place, warns about packs made for another Minecraft version, and lets you remove several at once.
+- ⏰ **Schedules:** repeating chat messages, welcome messages for new players, and scheduled restarts with countdowns and verified backups.
+- 💾 **Backups you can trust:** each backup is read back to check it, and restoring is one dialog that can make an undo backup first.
+- ⚙️ **Settings without typos:** a form for `server.properties` with switches, drop-downs and search.
+- 📊 **Resource graphs:** CPU and memory use for the last 5 minutes, and the world's size.
+- 🌐 **Web portal:** look after your servers from a browser on your home network, with your own users, permissions, authenticator-app sign-in and an activity log.
+- 🔒 **Careful by design:** servers keep running when the window closes, and system changes always ask for your password.
+
+## Screenshots
+
+### Desktop app
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/packs-java.png" alt="Packs tab with data packs switched on and off"><br><sub><b>Packs:</b> switch data packs on and off, and choose the resource pack to send to players.</sub></td>
+    <td width="50%"><img src="docs/img/schedule.png" alt="Schedule tab with repeating and join messages"><br><sub><b>Schedule:</b> repeating messages, join messages and restarts.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/template-editor.png" alt="Message editor with chat colours and styles"><br><sub><b>Message editor:</b> chat colours, styles and placeholders such as <code>{player}</code>.</sub></td>
+    <td><img src="docs/img/settings.png" alt="Settings tab with switches and drop-downs"><br><sub><b>Settings:</b> <code>server.properties</code> as a searchable form.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/players.png" alt="Players tab listing who is online"><br><sub><b>Players:</b> who's online, with Op, Kick and Ban.</sub></td>
+    <td><img src="docs/img/new-server.png" alt="New server dialog"><br><sub><b>New server:</b> choose an edition and version, and the app does the rest.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/packs-bedrock.png" alt="Bedrock behavior and resource packs"><br><sub><b>Bedrock add-ons:</b> behavior and resource packs, added to the world for you.</sub></td>
+    <td><img src="docs/img/restore-list.png" alt="Restore a backup dialog" width="70%"><br><sub><b>Restore a backup:</b> check it, then restore the world, the settings or both.</sub></td>
+  </tr>
+</table>
+
+### Web portal
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/screenshots/portal-console.png" alt="Portal console page with live log and players"><br><sub><b>Console:</b> the live log, commands, and Kick, Ban and Op for each player.</sub></td>
+    <td width="50%"><img src=".github/screenshots/portal-packs.png" alt="Portal packs page with a version warning and tick boxes"><br><sub><b>Packs:</b> warnings for packs made for another version, and tick boxes to remove several at once.</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/screenshots/portal-status.png" alt="Portal status page with CPU and memory graphs"><br><sub><b>Status:</b> uptime, players, CPU, memory and world size.</sub></td>
+    <td><img src=".github/screenshots/portal-user.png" alt="Portal user page with permission tick boxes"><br><sub><b>Users:</b> choose exactly what each person may do.</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src=".github/screenshots/portal-phone.png" width="260" alt="Portal console on a phone">
+  &nbsp;&nbsp;
+  <img src=".github/screenshots/portal-phone-status.png" width="260" alt="Portal status on a phone"><br>
+  <sub>The portal works on phones too.</sub>
+</p>
+
+## Get it running
 
 The easiest way is the AppImage: a single file that runs on any x86-64 Linux desktop
 (GNOME, KDE Plasma, XFCE, Cinnamon, MATE…) with Python, GTK 4 and libadwaita included.
@@ -25,7 +98,7 @@ Needs only what Ubuntu's GNOME desktop already includes (Python 3, GTK 4, libadw
 Java Edition servers also need Java: the app tells you which version and offers to
 install it (`openjdk-25-jre-headless` for current releases).
 
-## Building the AppImage
+### Building the AppImage
 
 ```
 packaging/build-appimage.sh
@@ -42,7 +115,10 @@ to run on older Linux systems too, so the AppImage isn't tied to the computer th
 A friendly, illustrated guide for players is in [`docs/index.html`](docs/index.html). Open it from
 the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any web browser.
 
-## Features
+## Full feature list
+
+<details>
+<summary><b>Show every feature, with the technical details</b></summary>
 
 - **Setup:** pick an edition and version. The app downloads the official server from
   Mojang (Java: the version manifest; Bedrock: the same link API the
@@ -60,8 +136,8 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   (started by the app when needed, one per user). Closing the app while servers run asks
   whether to keep them running or stop them safely. Opening the app again shows them as they
   are, console history included. The service stops by itself when nothing is left to do.
-- **Remote access set-up (☰ → Remote Access…):** prepares the computer for the web portal
-  (which comes in a later update). It creates a `mcserver` system user, installs the
+- **Remote access set-up (☰ → Remote Access…):** prepares the computer for the web portal.
+  It creates a `mcserver` system user, installs the
   service in `/opt/mc-server-manager` as a locked-down systemd service, moves the servers
   to `/var/lib/mc-server-manager/servers` (each copy checked file by file before the
   originals are deleted), and installs Caddy from its official repository, switched off.
@@ -147,17 +223,23 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   server unchanged. A running server is stopped and started again around the restore.
   Backups can be deleted from the list to free space.
 
-Servers go in `~/MinecraftServers/<name>` by default. The app's list of servers is in
+Servers go in `~/MinecraftServers/<name>` by default (in
+`/var/lib/mc-server-manager/servers` once remote access is set up). The app's list of servers is in
 `~/.config/mc-server-manager/servers.json`.
+
+</details>
 
 ## Notes
 
-- Servers run as child processes of the app. When you close the app, it stops them
-  safely first. If the app crashes, they get SIGTERM, so they save and exit.
+- The servers run in a background service, not in the window. If the service itself stops,
+  the servers get SIGTERM, so they save and exit.
 - Ports: Java uses 25565/TCP, Bedrock uses 19132/UDP. If ufw is enabled, open them
   with `sudo ufw allow 25565/tcp` or `sudo ufw allow 19132/udp`.
 
 ## How the code is organized
+
+<details>
+<summary><b>Show the files and how they fit together</b></summary>
 
 Every module, class and function has a docstring that explains what it does. Start with
 the docstring at the top of each file.
@@ -194,3 +276,5 @@ lines, state changes, progress). The service writes its log to
 Slow work, such as downloads, folder scans and backups, runs in the service's background
 threads via `core.run_async`. Widgets are only changed on the GTK main thread, and `core.ui`
 schedules a call there.
+
+</details>
