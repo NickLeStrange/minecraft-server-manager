@@ -33,7 +33,8 @@ import packs
 
 CONFIG_DIR = os.path.join(GLib.get_user_config_dir(), "mc-server-manager")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "servers.json")
-DEFAULT_SERVERS_DIR = os.path.expanduser("~/MinecraftServers")
+# Where new servers go (the system service sets MCSM_SERVERS_DIR to its own folder).
+DEFAULT_SERVERS_DIR = os.environ.get("MCSM_SERVERS_DIR") or os.path.expanduser("~/MinecraftServers")
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) MinecraftServerManager/1.0"
 JAVA_MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"

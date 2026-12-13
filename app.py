@@ -32,6 +32,7 @@ ResourcePanel), MainWindow and App.
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -47,6 +48,7 @@ import client  # noqa: E402
 import completion  # noqa: E402
 import core  # noqa: E402
 import packs  # noqa: E402
+import remote_ui  # noqa: E402
 import restore_ui  # noqa: E402
 import schedule  # noqa: E402
 import schedule_ui  # noqa: E402
@@ -487,7 +489,7 @@ class NewServerDialog(Adw.Dialog):
 
     def _target_dir(self):
         """The folder the server goes in: the chosen one, or one named after the server."""
-        return self._custom_dir or os.path.join(core.DEFAULT_SERVERS_DIR, self._slug())
+        return self._custom_dir or os.path.join(self.win.servers_dir, self._slug())
 
     def _update_dir(self):
         """Show the target folder in the folder row."""
@@ -1732,7 +1734,16 @@ class PacksView(Gtk.Box):
                 self.load(self.ctrl, force=True)
             else:
                 self._sync_buttons()
-        c.call("packs.import", {"paths": paths}, done)
+        if not self.win.spool:
+            return c.call("packs.import", {"paths": paths}, done)
+
+        # The system service can't read your home folder: copy the files to its incoming folder.
+        def staged(copies):
+            """Copied: now the service adds them (and then deletes the copies)."""
+            c.call("packs.import", {"paths": copies},
+                   lambda ok, res: (done(ok, res), ok or shutil.rmtree(os.path.dirname(copies[0]), ignore_errors=True)))
+        core.run_async(lambda: client.stage_files(paths, self.win.spool), staged,
+                       lambda e: done(False, f"Could not copy the files: {e}"))
 
 
 # --------------------------------------------------------------------------
@@ -2020,6 +2031,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg = client.WindowConfig()
         hello = conn.call_sync("hello")
         self.cfg.data["templates"] = hello["templates"]
+        self.servers_dir = hello["servers_dir"]   # where new servers go
+        self.spool = hello.get("spool")          # the system service's incoming folder (or None)
+        self._switching = False                  # True while remote access is being set up or removed
         self.scheduler = client.RemoteScheduler()
         self.ctrls = {}       # id -> client.RemoteController
         self.cmd_provider = client.CommandProvider(fallback_grammar())
@@ -2049,6 +2063,7 @@ class MainWindow(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append("Open Server Folder", "win.open-folder")
         menu.append("Restore a Backup…", "win.restore")
+        menu.append("Remote Access…", "win.remote")
         menu.append("Remove Server from List…", "win.remove-server")
         menu.append("Force Kill Server", "win.kill-server")
         bg = Gio.Menu()
@@ -2061,6 +2076,7 @@ class MainWindow(Adw.ApplicationWindow):
         hb.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu))
         for name, cb in (("open-folder", lambda *_: self.ctrl and open_path(self.ctrl.directory)),
                          ("restore", lambda *_: self.open_restore()),
+                         ("remote", lambda *_: remote_ui.RemoteAccessDialog(self).present(self)),
                          ("remove-server", lambda *_: self.remove_server()),
                          ("kill-server", lambda *_: self.kill_server()),
                          ("help", lambda *_: open_guide(self)),
@@ -2138,9 +2154,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
         if conn.outdated:
-            GLib.timeout_add_seconds(1, lambda: (self.toast(
-                "The servers are running on the app's previous version. The update applies once they "
-                "are stopped and the app is closed."), False)[1])
+            text = ("The background service runs an older version of the app. Update it in ☰ → Remote Access."
+                    if conn.system else
+                    "The servers are running on the app's previous version. The update applies once they "
+                    "are stopped and the app is closed.")
+            GLib.timeout_add_seconds(1, lambda: (self.toast(text), False)[1])
         self.connect("map", lambda *_: self._apply_minimize_button())
         self.connect("realize", self._watch_minimized)
         Gtk.Settings.get_default().connect(
@@ -2534,6 +2552,8 @@ class MainWindow(Adw.ApplicationWindow):
         which opens the window again with what the service has then."""
         if self._quitting:
             return self.close()
+        if self._switching:
+            return
         d = Adw.AlertDialog.new("Lost the connection to the background service",
                                 "The servers run in a background service, and the window can no longer reach "
                                 "it. Reconnecting starts it again if needed.")
@@ -3035,10 +3055,11 @@ class MainWindow(Adw.ApplicationWindow):
         """
         running = [c for c in self.ctrls.values() if c.running or c.state == State.BUSY]
         if not running:
-            try:
-                self.client.call_sync("service.stop", timeout=3)
-            except client.ServiceError:
-                pass
+            if not self.client.system:    # the system service keeps running for the portal
+                try:
+                    self.client.call_sync("service.stop", timeout=3)
+                except client.ServiceError:
+                    pass
             self._quitting = True
             return False
         names = ", ".join(c.cfg["name"] for c in running)
@@ -3070,7 +3091,11 @@ class MainWindow(Adw.ApplicationWindow):
         """Have the service stop every server safely (and then quit), and close the window when
         they have all exited."""
         self._quitting = True
-        self.client.call("service.stop", {"stop_servers": True})
+        if self.client.system:
+            for c in running:          # the system service itself keeps running
+                c.call("server.stop")
+        else:
+            self.client.call("service.stop", {"stop_servers": True})
         self.toast("Stopping servers…")
         self.set_sensitive(False)
 

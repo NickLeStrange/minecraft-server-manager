@@ -344,6 +344,18 @@ footer .panel { display: inline-block; max-width: 900px; }
       </ul>
       <p>If no server is running, the app just closes. The background service closes by itself when there's nothing left for it to do.</p>
 
+      <h3>Setting up remote access</h3>
+      <p>Remote access will let you look after your servers from a web browser on another computer, tablet or phone in your home. It's <b>off</b> until you turn it on, and your computer has to be prepared for it first. Open <b>☰ → Remote Access…</b> to see exactly what that does before anything changes:</p>
+      <ul>
+        <li>A <b>system user called mcserver</b> is created. Your servers run as this user from then on, not as you, so the web portal could never reach your own files. It can't log in and has no password.</li>
+        <li>The background service is installed in <code>/opt/mc-server-manager</code> and <b>starts with the computer</b>, so the portal can reach your servers even when you're not logged in. It can only change its own folder.</li>
+        <li>Your servers <b>move</b> to <code>/var/lib/mc-server-manager/servers</code>. Every file is checked after copying, and the originals are deleted only once the servers work in their new place. You still have full access to them, and <b>☰ → Open Server Folder</b> still works.</li>
+        <li><b>Caddy</b>, the web server that will show the portal over a secure connection, is installed from its official website, and stays switched off until you turn the portal on.</li>
+      </ul>
+      <p>Stop your servers first, then click <b>Set Up Remote Access…</b>. Your computer asks for <b>your password</b>. It asks every time anything about remote access changes, so nobody who sits down at your unlocked computer can change it. Setting up takes a few minutes, and the dialog shows each step. Afterwards, click <b>Restart the App</b>.</p>
+      <p>Once remote access is set up, closing the app never stops the background service: it keeps running for the portal. <b>Stop Servers &amp; Quit</b> stops your servers, but the service itself keeps going.</p>
+      <div class="callout note"><b class="t">Updating and removing</b>When you update the app, <b>☰ → Remote Access…</b> says an update is ready for the background service. Updating it stops any running servers safely, and you start them again afterwards. <b>Remove…</b> puts everything back as it was: your servers move back to <code>MinecraftServers</code> in your home folder (checked first), and the mcserver user, the service and Caddy are removed.</div>
+
       <h3>Keeping the app running in the background</h3>
       <p>Want your servers to keep running without the app's window in the way? Open the menu <b>☰</b> and switch on <b>Run in Background (System Tray)</b>. It's off until you turn it on. Then:</p>
       <ul>

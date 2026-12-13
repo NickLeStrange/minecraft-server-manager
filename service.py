@@ -15,6 +15,10 @@ The protocol is one JSON object per line, in both directions:
 The service quits by itself after ten minutes with no window connected, no server running and
 nothing being done. Start it by hand with `python3 service.py` (or `AppImage --service`);
 --foreground keeps its log on the terminal.
+
+With --system (remote access set up, see system.py) it runs instead as the system user mcserver,
+started by systemd: the socket is /run/mc-server-manager/service.sock, only the user who set up
+remote access (and root) may connect, it never quits by itself and its log is in the journal.
 """
 
 import fcntl
@@ -22,7 +26,9 @@ import glob
 import hashlib
 import json
 import os
+import pwd
 import queue
+import signal
 import socket
 import stat
 import struct
@@ -30,7 +36,8 @@ import sys
 import threading
 import time
 
-from gi.repository import GLib
+import gi
+from gi.repository import GLib  # noqa: E402
 
 import actions
 
@@ -39,6 +46,20 @@ MAX_LINE = 4 * 1024 * 1024      # longest request accepted (bytes)
 MAX_QUEUE = 20000               # messages waiting for a slow window before it is cut off
 IDLE_EXIT = 600                 # seconds with nothing to do before the service quits
 LOG_MAX = 5 * 1024 * 1024
+SYSTEM = os.environ.get("MCSM_SYSTEM") == "1" or "--system" in sys.argv
+SYSTEM_RUN_DIR = os.environ.get("MCSM_RUNTIME_DIR") or "/run/mc-server-manager"
+INSTALL_FILE = os.environ.get("MCSM_INSTALL_FILE") or "/etc/mc-server-manager/install.json"
+SYSTEM_USER = "mcserver"
+
+
+def install_info():
+    """The system set-up's settings (who the owner is…), or None when it isn't set up."""
+    try:
+        with open(INSTALL_FILE) as f:
+            info = json.load(f)
+        return info if isinstance(info, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def code_id():
@@ -74,9 +95,19 @@ def runtime_dir():
     return d
 
 
-def socket_path():
-    """Where the service listens."""
+def socket_path(system=None):
+    """Where the service listens: the user's own, or the system one (system=True)."""
+    if SYSTEM if system is None else system:
+        return os.path.join(SYSTEM_RUN_DIR, "service.sock")
     return os.path.join(runtime_dir(), "service.sock")
+
+
+def allowed_uids():
+    """Who may connect: this user; or, for the system service, root and the set-up's owner."""
+    if not SYSTEM:
+        return {os.getuid()}
+    info = install_info() or {}
+    return {0, os.getuid()} | {u for u in info.get("owner_uids", []) if isinstance(u, int)}
 
 
 def peer_uid(sock):
@@ -88,12 +119,16 @@ def peer_uid(sock):
 class Connection:
     """One connected window: a reader thread, a writer thread and its session."""
 
-    def __init__(self, service, sock):
-        """sock: the accepted socket. Messages are read on a thread and handled on the main loop.
-        """
+    def __init__(self, service, sock, uid):
+        """sock: the accepted socket, uid: who is at the other end. Messages are read on a
+        thread and handled on the main loop."""
         self.service = service
         self.sock = sock
-        self.session = actions.owner_session("desktop")
+        try:
+            name = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            name = str(uid)
+        self.session = actions.owner_session(f"{name} (desktop)")
         self.out = queue.Queue(MAX_QUEUE)
         self.closed = False
         threading.Thread(target=self._read, daemon=True).start()
@@ -200,7 +235,11 @@ class Service:
 
     def __init__(self):
         """Take the lock (or exit if another service runs), create the Host and listen."""
-        d = runtime_dir()
+        d = SYSTEM_RUN_DIR if SYSTEM else runtime_dir()
+        if SYSTEM:
+            st = os.lstat(d)
+            if not os.path.isdir(d) or os.path.islink(d) or st.st_uid != os.getuid():
+                raise SystemExit(f"{d} must be a folder of this user's (systemd's RuntimeDirectory).")
         self.lock = open(os.path.join(d, "service.lock"), "w")
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -220,14 +259,24 @@ class Service:
         except FileNotFoundError:
             pass
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        old = os.umask(0o177)
+        # the system socket can be opened by anyone, but only allowed users are answered
+        old = os.umask(0o111 if SYSTEM else 0o177)
         try:
             self.sock.bind(path)
         finally:
             os.umask(old)
         self.sock.listen(16)
         threading.Thread(target=self._accept, daemon=True).start()
-        GLib.timeout_add_seconds(15, self._check_idle)
+        if not SYSTEM:
+            GLib.timeout_add_seconds(15, self._check_idle)
+        try:
+            gi.require_version("GLibUnix", "2.0")
+            from gi.repository import GLibUnix
+            add_signal = GLibUnix.signal_add
+        except (ValueError, ImportError):      # older GLib
+            add_signal = GLib.unix_signal_add
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            add_signal(GLib.PRIORITY_HIGH, sig, self._on_signal)
         print(f"Service started (pid {os.getpid()}), listening on {path}", flush=True)
 
     def _accept(self):
@@ -238,18 +287,26 @@ class Service:
             except OSError:
                 return
             try:
-                if peer_uid(s) != os.getuid():
-                    s.close()
-                    continue
+                uid = peer_uid(s)
             except OSError:
                 s.close()
                 continue
-            GLib.idle_add(self._add, s)
+            if uid not in allowed_uids():
+                print(f"Refused a connection from user {uid}.", flush=True)
+                s.close()
+                continue
+            GLib.idle_add(self._add, s, uid)
 
-    def _add(self, s):
+    def _add(self, s, uid):
         """Main loop: start serving a new connection."""
-        self.conns.append(Connection(self, s))
+        self.conns.append(Connection(self, s, uid))
         return False
+
+    def _on_signal(self):
+        """SIGTERM (systemd stopping the service) or Ctrl+C: stop the servers safely, then quit."""
+        print("Asked to stop: stopping the servers first.", flush=True)
+        self.stop_all_and_quit()
+        return True
 
     def gone(self, conn):
         """A window hung up."""
@@ -319,13 +376,16 @@ class Service:
 @actions.action("service.hello", "view", server=False)
 def _service_hello(host, _c, _p, ctx):
     """The service's protocol version and this connection's session id."""
-    return {"protocol": PROTOCOL, "session": ctx.session.id, "pid": os.getpid(), "code": CODE_ID}
+    return {"protocol": PROTOCOL, "session": ctx.session.id, "pid": os.getpid(), "code": CODE_ID,
+            "system": SYSTEM}
 
 
 @actions.action("service.stop", actions.LOCAL, server=False)
 def _service_stop(host, _c, p, _ctx):
     """Quit the service. stop_servers=True stops the running servers first; otherwise the
     service only quits when nothing runs (returns False if something does)."""
+    if SYSTEM:
+        raise actions.ActionError("The system service is stopped with systemctl (or by removing remote access).")
     if p.get("stop_servers") is True:
         host.service.stop_all_and_quit()
         return True
@@ -362,7 +422,7 @@ def _log_to_file():
 
 def main():
     """Start the service."""
-    if "--foreground" not in sys.argv:
+    if "--foreground" not in sys.argv and not SYSTEM:
         _log_to_file()
     print(time.strftime("%Y-%m-%d %H:%M:%S"), flush=True)
     os.umask(0o022)

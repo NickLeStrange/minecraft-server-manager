@@ -14,7 +14,10 @@ kept in ~/.config/mc-server-manager/ui.json.
 
 import json
 import os
+import pwd
+import shutil
 import socket
+import tempfile
 import subprocess
 import sys
 import threading
@@ -38,6 +41,30 @@ class ServiceError(Exception):
     """The service refused an action (the message says why) or couldn't be reached."""
 
 
+def system_mode():
+    """True when remote access is set up, so the servers run in the system service."""
+    return service.install_info() is not None
+
+
+def stage_files(paths, spool):
+    """Copy pack files or folders into a new folder in the system service's incoming folder
+    (it can't read the user's home). Returns the copies' paths. Runs in a worker thread."""
+    drop = tempfile.mkdtemp(prefix="add-", dir=spool)
+    try:
+        out = []
+        for p in paths:
+            dst = os.path.join(drop, os.path.basename(p.rstrip("/")) or "pack")
+            if os.path.isdir(p):
+                shutil.copytree(p, dst, symlinks=False)
+            else:
+                shutil.copyfile(p, dst)
+            out.append(dst)
+        return out
+    except BaseException:
+        shutil.rmtree(drop, ignore_errors=True)
+        raise
+
+
 # --------------------------------------------------------------------------
 # The connection
 # --------------------------------------------------------------------------
@@ -55,9 +82,13 @@ class ServiceClient:
         self._wait = {}       # id -> [threading.Event, reply] for call_sync
         self._cb = {}         # id -> (on_done, on_progress) for call
         self.outdated = False   # True: the service runs an older version of the app's code
+        self.system = system_mode()
         self._open()
         hello = self.call_sync("service.hello")
-        if hello.get("code") != service.CODE_ID or hello.get("protocol") != service.PROTOCOL:
+        if self.system:
+            # the system service is updated through Remote Access (it needs the password)
+            self.outdated = hello.get("code") != service.CODE_ID
+        elif hello.get("code") != service.CODE_ID or hello.get("protocol") != service.PROTOCOL:
             # left running from before an update: replace it if it's idle, else carry on with it
             if self.call_sync("service.stop") is True:
                 self._wait_gone()
@@ -82,13 +113,17 @@ class ServiceClient:
         time.sleep(0.3)
 
     # ---- connecting ----------------------------------------------------------
-    @staticmethod
-    def _try():
-        """One attempt at connecting; returns the socket or None."""
+    def _try(self):
+        """One attempt at connecting; returns the socket or None. The program answering must be
+        this user's own service, or for the system service the mcserver user's."""
+        try:
+            want = pwd.getpwnam(service.SYSTEM_USER).pw_uid if self.system else os.getuid()
+        except KeyError:
+            return None
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            s.connect(service.socket_path())
-            if service.peer_uid(s) != os.getuid():   # not ours: never talk to it
+            s.connect(service.socket_path(self.system))
+            if service.peer_uid(s) != want:   # someone else's: never talk to it
                 s.close()
                 return None
             return s
@@ -115,6 +150,15 @@ class ServiceClient:
         s = self._try()
         if s:
             return s
+        if self.system:
+            for _ in range(50):          # it may be restarting
+                time.sleep(0.2)
+                s = self._try()
+                if s:
+                    return s
+            raise ServiceError("The system background service isn't running. Start it with:\n"
+                               "sudo systemctl start mc-server-manager\n"
+                               "Its log: journalctl -u mc-server-manager")
         self.start_service()
         end = time.monotonic() + 20
         while time.monotonic() < end:

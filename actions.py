@@ -61,6 +61,24 @@ PERMS = {
 # folder on the computer, a Java program of their choice, writing to the console as the app).
 LOCAL = "local"
 
+# When the system service runs them (remote access set up), folders must be inside its own
+# folder, the only place it may write to; files to import come through the incoming folder.
+SYSTEM = os.environ.get("MCSM_SYSTEM") == "1"
+SYSTEM_DATA = os.path.dirname(core.DEFAULT_SERVERS_DIR.rstrip("/")) if SYSTEM else None
+SPOOL = os.environ.get("MCSM_SPOOL") if SYSTEM else None
+
+
+def inside(path, folder):
+    """True if path (followed through any links) is folder or inside it."""
+    real, base = os.path.realpath(path), os.path.realpath(folder)
+    return real == base or real.startswith(base + os.sep)
+
+
+def check_folder(path, what):
+    """Refuse a folder the system service can't use (ActionError)."""
+    if SYSTEM and path and not inside(path, SYSTEM_DATA):
+        raise ActionError(f"With remote access set up, the {what} must be inside {SYSTEM_DATA}.")
+
 
 class Session:
     """Who is asking, and what they may do.
@@ -534,7 +552,7 @@ class Host:
         return {"servers": [self.snapshot(c) for c in self.visible(ctx.session)],
                 "templates": self.cfg.data["templates"],
                 "perms": sorted(ctx.session.perms), "user": ctx.session.name,
-                "servers_dir": core.DEFAULT_SERVERS_DIR}
+                "servers_dir": core.DEFAULT_SERVERS_DIR, "system": SYSTEM, "spool": SPOOL}
 
     @action("versions.java", "create", server=False, job=True)
     def _versions_java(self, _c, _p, ctx):
@@ -575,6 +593,7 @@ class Host:
             raise ActionError("A server with that name already exists.")
         if folder:
             d = os.path.abspath(os.path.expanduser(_str(p, "dir", 4096)))
+            check_folder(d, "server folder")
         else:
             slug = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-") or "server"
             d = os.path.join(core.DEFAULT_SERVERS_DIR, slug)
@@ -702,6 +721,8 @@ class Host:
         if key not in CFG_KEYS:
             raise ActionError("That option can't be changed.")
         value = CFG_KEYS[key][1](p)
+        if key == "backup_dir":
+            check_folder(value, "backup folder")
         if key == "backup_dir" and value and not os.access(value, os.W_OK):
             raise ActionError("That folder can't be written to.")
         c.cfg[key] = value
@@ -933,6 +954,20 @@ class Host:
         paths = p.get("paths")
         if not isinstance(paths, list) or not paths or not all(isinstance(x, str) for x in paths):
             raise ActionError("No files given.")
+        drop = None
+        if SYSTEM:
+            # the window copies the files into one new folder in the incoming folder first
+            if not all(inside(x, SPOOL) and os.path.realpath(x) != os.path.realpath(SPOOL) for x in paths):
+                raise ActionError("Files to add must be in the incoming folder.")
+            tops = {os.path.relpath(os.path.realpath(x), os.path.realpath(SPOOL)).split(os.sep)[0] for x in paths}
+            if len(tops) != 1:
+                raise ActionError("Files to add must be in one folder.")
+            drop = os.path.join(SPOOL, tops.pop())
+
+        def cleanup():
+            """Remove the incoming copies once they're imported (or failed)."""
+            if drop:
+                shutil.rmtree(drop, ignore_errors=True)
 
         def finish(res):
             """Back on the main loop: list Bedrock packs in the world, and report."""
@@ -953,7 +988,14 @@ class Host:
                 reloaded = True
             return {"added": [list(a) for a in added], "problems": problems, "bedrock": bool(records),
                     "reloaded": reloaded}
-        self._job(ctx, lambda _p: c.packs.import_paths(paths), finish)
+
+        def work(_p):
+            """In the background: import, then clear the incoming copies."""
+            try:
+                return c.packs.import_paths(paths)
+            finally:
+                cleanup()
+        self._job(ctx, work, finish)
 
     # ---- one server: backups -------------------------------------------------------
     def _backup(self, c, name):
