@@ -4,6 +4,12 @@ Every version of Worldkeeper (called Minecraft Server Manager before 1.3.0), new
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.3.3 - 2026-12-13
+
+- Fixed: on computers without FUSE, or when the AppImage was started with
+  `--appimage-extract-and-run`, the app could stop at "Couldn't start the background service".
+  It now starts the service another way when that happens.
+
 ## 1.3.2 - 2026-12-13
 
 - The AppStream description now also passes the checks of older systems, such as Ubuntu 22.04.

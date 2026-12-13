@@ -148,18 +148,24 @@ class ServiceClient:
             return None
 
     @staticmethod
-    def start_service():
+    def start_service(extract=False):
         """Start the service in the background (from the AppImage, or service.py next to this
-        file), detached from the app so it keeps running when the window closes."""
+        file), detached from the app so it keeps running when the window closes. Returns the
+        process.
+
+        From an AppImage, the service is a second run of the AppImage, which mounts it with FUSE.
+        Where that isn't possible (no FUSE, or a sandbox such as firejail), extract=True runs it
+        with --appimage-extract-and-run instead: unpacked into a temporary folder, which needs
+        no FUSE and is removed when the service ends."""
         appimage = os.environ.get("APPIMAGE")
         if appimage and os.path.isfile(appimage):
-            cmd = [appimage, "--service"]
+            cmd = [appimage] + (["--appimage-extract-and-run"] if extract else []) + ["--service"]
             env = core.host_env()
         else:
             cmd = [sys.executable, os.path.join(HERE, "service.py")]
             env = dict(os.environ)
-        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+        return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
 
     def _connect(self):
         """Connect, starting the service and waiting up to 20 seconds for it if needed."""
@@ -175,13 +181,20 @@ class ServiceClient:
             raise ServiceError("The system background service isn't running. Start it with:\n"
                                "sudo systemctl start mc-server-manager\n"
                                "Its log: journalctl -u mc-server-manager")
-        self.start_service()
+        proc = self.start_service()
+        extracted = False
         end = time.monotonic() + 20
         while time.monotonic() < end:
             time.sleep(0.1)
             s = self._try()
             if s:
                 return s
+            # The AppImage couldn't start it (it ended at once, e.g. without FUSE): once, try
+            # again unpacked, which takes a few seconds longer.
+            if not extracted and proc.poll() not in (None, 0) and os.environ.get("APPIMAGE"):
+                extracted = True
+                proc = self.start_service(extract=True)
+                end = time.monotonic() + 40
         raise ServiceError("The background service didn't start. Its log is in "
                            + os.path.join(GLib.get_user_cache_dir(), "mc-server-manager", "service.log"))
 

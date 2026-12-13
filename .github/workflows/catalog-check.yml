@@ -6,7 +6,8 @@
 #   3. it has update information
 #   4. started without network in firejail on Xvfb (800×600, like the catalogue), it shows a
 #      window within 30 seconds; a screenshot is kept as an artifact, with a warning if the
-#      window is mostly dark (the catalogue asks for a light theme by default)
+#      window is mostly dark (the catalogue asks for a light theme by default), and a failure if
+#      the screenshot's text (read by OCR, as the catalogue does) shows an error
 # It runs after every release (release.yml), and by hand: Actions → Catalogue check → Run.
 #
 # Security: read-only permissions; the catalogue's scripts are pinned to exact commits; the
@@ -46,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb x11-utils xdotool imagemagick firejail libfuse2 \
-            desktop-file-utils appstream libfile-mimeinfo-perl libgl1-mesa-dri
+            desktop-file-utils appstream libfile-mimeinfo-perl libgl1-mesa-dri tesseract-ocr tesseract-ocr-eng
 
       - name: Download the AppImage
         env:
@@ -107,6 +108,11 @@ jobs:
             mean="$(convert screenshot.png -colorspace gray -resize 200x -format '%[fx:mean]' info:)"
             echo "Mean brightness: $mean"
             awk -v m="$mean" 'BEGIN { exit !(m < 0.35) }' && echo "::warning::The window is mostly dark"
+            tesseract screenshot.png - 2>/dev/null > screen-text.txt || true
+            echo "---- the screenshot's text"; cat screen-text.txt
+            if grep -qiE "couldn.t|could not|can.t|cannot|error|failed|not installed" screen-text.txt; then
+              echo "::error::The window shows an error message"; ok=false
+            fi
           fi
           kill $pid 2>/dev/null || true
           sleep 2
@@ -119,6 +125,8 @@ jobs:
           name: catalogue-check-${{ inputs.tag }}
           path: |
             screenshot.png
+            screen-text.txt
             lint.txt
             app.log
+            ~/.cache/mc-server-manager/service.log
           if-no-files-found: ignore
