@@ -34,6 +34,7 @@ import core
 import packs
 import schedule as S
 import users as U
+import version
 from core import State
 
 # --------------------------------------------------------------------------
@@ -701,7 +702,7 @@ class Host:
                 "templates": self.cfg.data["templates"],
                 "perms": sorted(ctx.session.perms), "user": ctx.session.name,
                 "servers_dir": core.DEFAULT_SERVERS_DIR if local else None, "system": SYSTEM,
-                "spool": SPOOL if local else None, "consts": CONSTS}
+                "spool": SPOOL if local else None, "consts": CONSTS, "version": version.VERSION}
 
     @action("versions.java", "create", server=False, job=True)
     def _versions_java(self, _c, _p, ctx):

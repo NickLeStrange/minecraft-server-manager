@@ -53,12 +53,13 @@ import restore_ui  # noqa: E402
 import schedule  # noqa: E402
 import schedule_ui  # noqa: E402
 import tray  # noqa: E402
+import version  # noqa: E402
 from core import State, ui  # noqa: E402
 from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
-APP_VERSION = "1.0"
+APP_VERSION = version.VERSION
 REPO_URL = "https://github.com/NickLeStrange/minecraft-server-manager"
 
 # Shown in the About dialog (Details, and Legal → How this app is made).
@@ -91,6 +92,14 @@ def _icon_file():
 
 
 ICON_FILE = _icon_file()
+
+
+def _release_notes():
+    """What's new in this version, from CHANGELOG.md, as the About dialog's release notes."""
+    items = version.changes()
+    if not items:
+        return ""
+    return "<ul>" + "".join(f"<li>{GLib.markup_escape_text(c)}</li>" for c in items) + "</ul>"
 
 
 def _about_summary(dialog, text):
@@ -3072,14 +3081,7 @@ class MainWindow(Adw.ApplicationWindow):
                 "a browser on any phone or computer in your home.\n\n"
                 + AI_NOTE + "\n\n" + SECURITY_NOTE),
             release_notes_version=APP_VERSION,
-            release_notes=(
-                "<ul>"
-                "<li>Remove several packs at once, in the app and in the web portal.</li>"
-                "<li>Packs made for another Minecraft version are found, switched off and marked "
-                "with a warning; you can still switch them on.</li>"
-                "<li>An open web portal page refreshes itself after an update.</li>"
-                "<li>A new app icon, shared by the app, the web portal and the user guide.</li>"
-                "</ul>"),
+            release_notes=_release_notes(),
             debug_info=self._debug_info(), debug_info_filename="minecraft-server-manager-info.txt")
         d.add_link("User Guide", GLib.filename_to_uri(GUIDE))
         d.add_credit_section("Written with", ["Claude, an AI model by Anthropic https://www.anthropic.com/claude"])
@@ -3107,6 +3109,7 @@ class MainWindow(Adw.ApplicationWindow):
                os.path.join(GLib.get_user_cache_dir(), "mc-server-manager", "service.log"))
         return "\n".join([
             f"{APP_NAME} {APP_VERSION}",
+            "Background service version: " + (getattr(self.client, "service_version", None) or "unknown"),
             "Running from: " + ("AppImage" if os.environ.get("APPIMAGE") else "the app folder"),
             "Background service: " + ("system service (remote access set up)" if system else
                                       "this user's own service"),

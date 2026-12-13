@@ -67,6 +67,7 @@ nav.side li a {
 }
 nav.side li a:hover { background: var(--panel-2); }
 nav.side li a.active { border-left-color: var(--grass); background: var(--panel-2); font-weight: 700; }
+nav.side .version { font-size: .75rem; color: var(--muted); margin: 14px 0 0; }
 nav.side .label { font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-top: 10px; }
 .dot { width: 12px; height: 12px; flex: none; background: var(--stone); border: 2px solid rgba(0,0,0,.35); }
 .dot.Running { background: var(--grass); } .dot.Starting, .dot.Stopping, .dot.Restarting, .dot.Working { background: #e0b020; }

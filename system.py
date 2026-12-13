@@ -261,7 +261,7 @@ def install_release(kind, source):
             app = os.path.join(root, "app")
             os.makedirs(app)
             # links are skipped: root must never copy a file it was pointed at somewhere else
-            for f in glob.glob(os.path.join(source, "*.py")):
+            for f in glob.glob(os.path.join(source, "*.py")) + [os.path.join(source, n) for n in ("VERSION", "CHANGELOG.md")]:
                 if not os.path.islink(f) and os.path.isfile(f):
                     shutil.copy2(f, app, follow_symlinks=False)
             docs = os.path.join(source, "docs")

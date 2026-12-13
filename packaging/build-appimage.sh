@@ -60,15 +60,18 @@ find "$U/share/icons" -mindepth 1 -maxdepth 1 ! -name Adwaita ! -name hicolor -e
 # ---- 4. the app ------------------------------------------------------------------------
 echo ">> Adding the app"
 mkdir -p "$U/share/mc-server-manager"
-cp "$ROOT"/*.py "$U/share/mc-server-manager/"
+cp "$ROOT"/*.py "$ROOT/VERSION" "$ROOT/CHANGELOG.md" "$U/share/mc-server-manager/"
 cp -r "$ROOT/docs" "$U/share/mc-server-manager/docs"
 cp -r "$ROOT/portal" "$U/share/mc-server-manager/portal"
 cp "$PKG/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
-cp "$PKG/$APP_ID.desktop" "$PKG/$APP_ID.svg" "$APPDIR/"
+VERSION="$(cat "$ROOT/VERSION")"
+cp "$PKG/$APP_ID.svg" "$APPDIR/"
+# the desktop entry, with the version (shown by AppImage tools)
+sed "/^\[Desktop Entry\]/a X-AppImage-Version=$VERSION" "$PKG/$APP_ID.desktop" > "$APPDIR/$APP_ID.desktop"
 cp "$PKG/$APP_ID.png" "$APPDIR/.DirIcon"     # the picture file managers show for the AppImage
 mkdir -p "$U/share/applications" "$U/share/icons/hicolor/scalable/apps" "$U/share/icons/hicolor/256x256/apps"
-cp "$PKG/$APP_ID.desktop" "$U/share/applications/"
+cp "$APPDIR/$APP_ID.desktop" "$U/share/applications/"
 cp "$PKG/$APP_ID.svg" "$U/share/icons/hicolor/scalable/apps/"
 cp "$PKG/$APP_ID.png" "$U/share/icons/hicolor/256x256/apps/"
 
@@ -105,4 +108,4 @@ rm -f "$out"
 # --appimage-extract-and-run: run appimagetool without needing FUSE on the build computer
 "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream "$APPDIR" "$out"
 echo
-echo "Built $out ($(du -h "$out" | cut -f1))"
+echo "Built $out: version $VERSION ($(du -h "$out" | cut -f1))"

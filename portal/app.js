@@ -200,6 +200,7 @@ function onEvent(ev) {
         return;
       }
       S.account = ev.account;
+      S.version = ev.version || "";
       S.consts = ev.consts;
       S.templates = ev.templates;
       S.servers = {};
@@ -416,7 +417,8 @@ function renderSide() {
   if (can("audit")) admin.push(h("li", {}, h("a", {href: "#/activity", class: view.name === "activity" ? "active" : ""}, "Activity")));
   side.replaceChildren(h("div", {class: "label"}, "Servers"),
     items.length ? h("ul", {}, items) : h("p", {class: "hint"}, "No servers you can see yet."),
-    ...(admin.length ? [h("div", {class: "label"}, "Manage"), h("ul", {}, admin)] : []));
+    ...(admin.length ? [h("div", {class: "label"}, "Manage"), h("ul", {}, admin)] : []),
+    ...(S.version ? [h("p", {class: "version", title: "The app's version"}, "Version " + S.version)] : []));
 }
 
 // ---------------------------------------------------------------------------

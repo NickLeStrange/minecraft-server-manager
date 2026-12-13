@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Refuse a commit that doesn't raise the app's version.
+
+Every commit must stage a VERSION higher than the last commit's (MAJOR.MINOR.PATCH: PATCH for
+fixes, MINOR for new features, MAJOR for changes that break older set-ups), with an entry for it
+at the top of CHANGELOG.md. Merges are let through. Switched on for a copy of the repo with:
+    git config core.hooksPath tools/hooks
+To skip it once (not normally needed): git commit --no-verify
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+VERSION_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+HEADING_RE = re.compile(r"^## (\S+) - (\d{4}-\d{2}-\d{2})\s*$", re.M)
+
+
+def git(*args):
+    """A git command's output, or None if it failed."""
+    p = subprocess.run(["git", *args], capture_output=True, text=True)
+    return p.stdout if p.returncode == 0 else None
+
+
+def parse(v):
+    m = VERSION_RE.fullmatch((v or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def amending():
+    """True if this is `git commit --amend` (then the commit before HEAD is what to beat)."""
+    try:
+        with open(f"/proc/{os.getppid()}/cmdline", "rb") as f:
+            return b"--amend" in f.read().split(b"\0")
+    except OSError:
+        return False
+
+
+def fail(text):
+    print("\n" + text + "\n", file=sys.stderr)
+    sys.exit(1)
+
+
+def main():
+    gitdir = git("rev-parse", "--git-dir")
+    if gitdir and os.path.exists(os.path.join(gitdir.strip(), "MERGE_HEAD")):
+        return
+    if not git("diff", "--cached", "--name-only"):
+        return
+    new_text = git("show", ":VERSION")
+    new = parse(new_text)
+    if new is None:
+        fail("The VERSION file is missing or isn't a version like 1.2.3.")
+    base = "HEAD~1" if amending() else "HEAD"
+    old = parse(git("show", f"{base}:VERSION")) if git("rev-parse", "--verify", "-q", base) else None
+    newv = new_text.strip()
+    if old is not None and new <= old:
+        fail(f"The version wasn't raised: VERSION is {newv}, and the last commit has "
+             f"{'.'.join(map(str, old))}.\n"
+             "Raise it (PATCH for a fix, MINOR for a new feature, MAJOR for a breaking change),\n"
+             "add an entry for it at the top of CHANGELOG.md, stage both, and commit again.")
+    log = git("show", ":CHANGELOG.md") or ""
+    headings = HEADING_RE.findall(log)
+    if not headings or headings[0][0] != newv:
+        fail(f"CHANGELOG.md needs an entry for {newv} at the top, like:\n\n"
+             f"## {newv} - YYYY-MM-DD\n\n- What changed, in a sentence.\n\nStage it, and commit again.")
+
+
+if __name__ == "__main__":
+    main()

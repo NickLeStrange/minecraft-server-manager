@@ -41,6 +41,7 @@ import gi
 from gi.repository import GLib  # noqa: E402
 
 import actions
+import version
 
 PROTOCOL = 1                    # bumped when the app and the service stop understanding each other
 MAX_LINE = 4 * 1024 * 1024      # longest request accepted (bytes)
@@ -404,7 +405,7 @@ class Service:
 def _service_hello(host, _c, _p, ctx):
     """The service's protocol version and this connection's session id."""
     return {"protocol": PROTOCOL, "session": ctx.session.id, "pid": os.getpid(), "code": CODE_ID,
-            "system": SYSTEM}
+            "system": SYSTEM, "version": version.VERSION}
 
 
 @actions.action("service.identify", "view", server=False)

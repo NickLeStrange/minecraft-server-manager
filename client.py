@@ -110,6 +110,7 @@ class ServiceClient:
             self.outdated = hello.get("code") != service.CODE_ID
         self.session = hello["session"]
         self.protocol = hello["protocol"]
+        self.service_version = hello.get("version")   # the running service's app version
 
     def _open(self):
         """Connect (starting the service if needed) and start reading."""

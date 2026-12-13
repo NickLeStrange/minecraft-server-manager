@@ -246,6 +246,21 @@ Servers go in `~/MinecraftServers/<name>` by default (in
 
 </details>
 
+## Versions
+
+The version is in [`VERSION`](VERSION) and goes up with every commit, following
+[semantic versioning](https://semver.org): **PATCH** for fixes, **MINOR** for new features, **MAJOR**
+for changes that break older set-ups. [`CHANGELOG.md`](CHANGELOG.md) says what changed in each
+version; the app's About dialog shows the newest entry under What's New, and the app and the web
+portal both show the version.
+
+A pre-commit hook in `tools/hooks` refuses a commit that doesn't raise the version or lacks a
+changelog entry for it. Switch it on once in each copy of the repo:
+
+```
+git config core.hooksPath tools/hooks
+```
+
 ## Notes
 
 - The servers run in a background service, not in the window. If the service itself stops,
@@ -271,7 +286,9 @@ the docstring at the top of each file.
 | `remote_ui.py` | The "Remote Access" dialog. |
 | `portal.py` | The web portal's server side, inside the service: sign-in, sessions, the live events, uploads and the page's files. |
 | `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `version.py` | The app's version (from `VERSION`) and its changes (from `CHANGELOG.md`). |
+| `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |

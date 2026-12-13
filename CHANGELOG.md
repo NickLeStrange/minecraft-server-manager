@@ -1,0 +1,36 @@
+# Changelog
+
+Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINOR.PATCH:
+PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
+The app's About dialog shows the newest entry under What's New.
+
+## 1.1.0 - 2026-12-13
+
+- Servers run in a background service, so they keep running when the window is closed.
+- Remote access: a locked-down system service, set up and removed with your system password.
+- A web portal for phones and computers on your home network, with the same features as the
+  app, over HTTPS.
+- Portal users, each with a password, an authenticator app and their own permissions, and an
+  activity log of every sign-in and change.
+- Packs made for another Minecraft version are found, switched off and marked with a warning;
+  you can still switch them on.
+- Remove several packs at once, in the app and in the portal.
+- An open portal page refreshes itself after an update.
+- A new app icon, shared by the app, the portal and the user guide, and a fuller About dialog.
+- A security review of the whole app, with every problem found fixed, and automated security
+  tests.
+- Version numbers, shown in the app and the portal, and this changelog.
+
+## 1.0.0 - 2026-12-12
+
+- Set up official Java Edition and Bedrock Edition servers, or add a server folder you already
+  have.
+- Start, stop and restart servers, with a live console, ready-made commands and auto-complete.
+- See who's online, and op, kick or ban players.
+- Change server.properties in a form, with search.
+- Add data packs, resource packs and Bedrock add-ons, and switch them on and off.
+- Scheduled messages, join messages and scheduled restarts, with verified backups.
+- Restore a backup of the world, the settings or both.
+- Resource graphs for CPU and memory, and the world's size.
+- An option to keep running in the system tray.
+- An illustrated user guide, and an AppImage that runs on any Linux desktop.

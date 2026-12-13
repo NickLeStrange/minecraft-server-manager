@@ -9,14 +9,19 @@ APP_ID = "io.github.McServerManager"
 MASTER = os.path.join(ROOT, "packaging", APP_ID + ".svg")
 
 
+def read(path, mode="r"):
+    with open(os.path.join(ROOT, path), mode) as f:
+        return f.read()
+
+
 class Icon(unittest.TestCase):
     def test_copies_match(self):
         """The portal and the guide carry their own copy (they're served from their own
         folders): it must be the same picture as the app icon."""
-        master = open(MASTER, "rb").read()
+        master = read(MASTER, "rb")
         for copy in ("portal/icon.svg", "docs/img/icon.svg"):
             with self.subTest(copy=copy):
-                self.assertEqual(open(os.path.join(ROOT, copy), "rb").read(), master,
+                self.assertEqual(read(copy, "rb"), master,
                                  f"{copy} differs from packaging/{APP_ID}.svg: copy it again")
 
     def test_used(self):
@@ -30,8 +35,8 @@ class Icon(unittest.TestCase):
         }
         for path, text in checks.items():
             with self.subTest(path=path):
-                self.assertIn(text, open(os.path.join(ROOT, path)).read())
-        self.assertNotIn("applications-games", open(os.path.join(ROOT, "app.py")).read())
+                self.assertIn(text, read(path))
+        self.assertNotIn("applications-games", read("app.py"))
 
     def test_tray_pixmaps(self):
         """The tray's pictures are ARGB: the top-left corner is see-through (rounded), the
