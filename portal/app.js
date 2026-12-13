@@ -746,7 +746,7 @@ async function tabPacks(body) {
   const out = [uploadBox(id, s.cfg.type)];
   if (s.cfg.type === "java") {
     out.push(h("h3", {}, "Data packs"), p.datapacks.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
-      p.datapacks.map(d => h("tr", {}, h("td", {}, h("b", {}, d.name), d.desc ? h("div", {class: "hint"}, d.desc) : null),
+      p.datapacks.map(d => h("tr", {}, h("td", {}, h("b", {}, d.name), d.desc ? h("div", {class: "hint"}, d.desc) : null, packWarning(d.warning, d.enabled, d.forced)),
         h("td", {}, h("input", {type: "checkbox", checked: d.enabled, disabled: !edit, "aria-label": `${d.name} on`,
           onchange: e => act("packs.datapack.set", {server: id, name: d.name, on: e.target.checked}).then(r => r !== undefined && (toast(applyText(r)), tabPacks(body)))})),
         h("td", {}, edit ? h("button", {class: "btn small danger", onclick: async () => {
@@ -758,7 +758,8 @@ async function tabPacks(body) {
       p.rps.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "Sent to players"), h("th", {}, "")),
         h("tr", {}, h("td", {}, h("i", {}, "None")), h("td", {}, h("input", {type: "radio", name: "rp", checked: !s.cfg.rp_active, disabled: !edit,
           onchange: () => act("packs.rp.active", {server: id, name: ""}, "No resource pack is sent.")})), h("td", {})),
-        p.rps.map(r => h("tr", {}, h("td", {}, h("b", {}, r.name), r.desc ? h("div", {class: "hint"}, r.desc) : null, h("div", {class: "hint"}, fmtBytes(r.size))),
+        p.rps.map(r => h("tr", {}, h("td", {}, h("b", {}, r.name), r.desc ? h("div", {class: "hint"}, r.desc) : null, h("div", {class: "hint"}, fmtBytes(r.size)),
+            r.warning ? h("div", {class: "pack-warning", role: "note"}, "⚠ " + r.warning + " Players are told it may not work; you can still send it.") : null),
           h("td", {}, h("input", {type: "radio", name: "rp", checked: r.active, disabled: !edit, "aria-label": `Send ${r.name}`,
             onchange: () => act("packs.rp.active", {server: id, name: r.name}, `${r.name} will be sent to players.`)})),
           h("td", {}, edit ? h("button", {class: "btn small danger", onclick: async () => {
@@ -771,7 +772,7 @@ async function tabPacks(body) {
     for (const [kind, label] of [["behavior", "Behavior packs"], ["resource", "Resource packs"]]) {
       const list = p[kind];
       out.push(h("h3", {}, label), list.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
-        list.map(b => h("tr", {}, h("td", {}, h("b", {}, b.name), b.missing ? h("div", {class: "error"}, "Its files are missing") : null),
+        list.map(b => h("tr", {}, h("td", {}, h("b", {}, b.name), b.missing ? h("div", {class: "error"}, "Its files are missing") : null, packWarning(b.warning, b.enabled, b.forced)),
           h("td", {}, h("input", {type: "checkbox", checked: b.enabled, disabled: !edit, "aria-label": `${b.name} on`,
             onchange: e => act("packs.bedrock.set", {server: id, uuid: b.uuid, on: e.target.checked}, "Saved. It applies when the server next starts.")})),
           h("td", {}, edit ? h("button", {class: "btn small danger", onclick: async () => {
@@ -782,6 +783,15 @@ async function tabPacks(body) {
     }
   }
   body.replaceChildren(...out);
+}
+
+/** The warning under a pack made for another Minecraft version (as packs.warning_note words it). */
+function packWarning(warning, enabled, forced) {
+  if (!warning) return null;
+  const note = !enabled ? " It's off: turn it on to use it anyway."
+    : forced ? " You turned it on anyway: if the server won't start, turn it off."
+    : " It will be turned off when the server next starts; to keep it on, turn it off and on again.";
+  return h("div", {class: "pack-warning", role: "note"}, "⚠ " + warning + note);
 }
 
 function applyText(r) {

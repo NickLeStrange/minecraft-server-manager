@@ -668,6 +668,11 @@ footer .panel { display: inline-block; max-width: 900px; }
         <li><input type="checkbox" aria-label="done">Restart the server if needed. The app tells you when.</li>
       </ol>
       <p>To update a pack, just add the newer file. It replaces the old one and stays switched on or off as before.</p>
+      <div class="callout warn" id="pack-version"><b class="t">Packs made for another Minecraft version</b>The app checks every pack against your server's version. A pack made for another version can stop the server from starting at all, so the app <b>adds it switched off</b> and shows a <b>⚠ warning under it</b> saying which version it was made for. A pack that was already on is switched off the next time the server starts. Get the pack again for your server's version (pack sites let you choose the version before downloading). If you're sure it works, <b>switch it on anyway</b>: the app then leaves it on. If the server won't start afterwards, switch it off again.
+        <ul>
+          <li><span class="chip java">Java</span> Data packs and resource packs say which versions they're made for. A resource pack is never sent by itself, so it only gets the warning: players are told it may not work.</li>
+          <li><span class="chip bedrock">Bedrock</span> Packs that need a <b>newer</b> game version than the server are switched off. Older packs usually still work, so they're left alone.</li>
+        </ul></div>
 
       <div class="ed java">
         <h3><span class="chip java">Java</span> Data packs</h3>
@@ -877,6 +882,7 @@ footer .panel { display: inline-block; max-width: 900px; }
           <li>Same game version as the server?</li>
           <li class="ed bedrock"><span class="chip bedrock">Bedrock</span> Friends on Xbox, PlayStation or Switch can usually only join featured servers (see <a href="#welcome">Welcome</a>).</li>
         </ul></div></details>
+      <details class="ed java"><summary><span class="chip java">Java</span> “Failed to load datapacks” and the server won't start</summary><div>A data pack was made for another Minecraft version. The app normally switches these off before starting (see <a href="#pack-version">Packs made for another Minecraft version</a>), but a pack you switched on anyway stays on. Look for the ⚠ warning on the <b>Packs</b> tab, switch those packs off, and start the server again. Then download them for your server's version.</div></details>
       <details class="ed java"><summary><span class="chip java">Java</span> A data pack does nothing</summary><div>Go through the <a href="#pack-checklist">data pack checklist</a>. The most common cause is a pack made for a different Minecraft version: download it again for your server's version.</div></details>
       <details class="ed java"><summary><span class="chip java">Java</span> Players don't get the resource pack</summary><div>
         <ul>

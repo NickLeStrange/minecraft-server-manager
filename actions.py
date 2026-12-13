@@ -1036,10 +1036,12 @@ class Host:
         item = self._datapack(c, _str(p, "name", 300))
         on = _bool(p, "on")
         try:
-            c.packs.set_datapack_enabled(item, on)
+            c.packs.set_datapack_enabled(item, on, by_user=True)
         except OSError as e:
             raise ActionError(f"Could not move the pack: {e}")
-        return self._datapacks_changed(c, f"Data pack {item['name']} turned {'on' if on else 'off'}")
+        self.save()
+        note = " anyway (it's made for another Minecraft version)" if on and item.get("warning") else ""
+        return self._datapacks_changed(c, f"Data pack {item['name']} turned {'on' if on else 'off'}{note}")
 
     @action("packs.datapack.remove", "packs")
     def _datapack_remove(self, c, p, _ctx):
@@ -1050,6 +1052,8 @@ class Host:
             packs.remove_path(item["path"])
         except OSError as e:
             raise ActionError(f"Could not remove the pack: {e}")
+        c.packs.set_forced("data/" + item["name"], False)
+        self.save()
         if item["enabled"]:
             return self._datapacks_changed(c, f"Data pack {item['name']} removed")
         c.info(f"Data pack {item['name']} removed.")

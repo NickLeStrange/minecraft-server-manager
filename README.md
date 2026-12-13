@@ -121,6 +121,10 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   (`.zip`, `.mcpack`, `.mcaddon`) or folders, by button or drag and drop. The app works
   out what each pack is, puts it where that edition needs it, and lets you turn packs on
   and off or remove them (removed packs go to the trash).
+  - *Version check:* each pack is checked against the server's version (Java: the pack formats in
+    pack.mcmeta against server.jar's version.json; Bedrock: min_engine_version). A pack made
+    for another version is added switched off, switched off before the server starts, and shown
+    with a warning; the user can switch it on anyway, and it then stays on.
   - *Java data packs* go in `<world>/datapacks/`. Packs you turn off move to
     `datapacks-disabled/<world>/`. While the server runs, the app runs `/reload` after a change.
     Before each start, the app updates the world's data pack lists in `level.dat` to match the folder
@@ -168,7 +172,7 @@ the docstring at the top of each file.
 | `remote_ui.py` | The "Remote Access" dialog. |
 | `portal.py` | The web portal's server side, inside the service: sign-in, sessions, the live events, uploads and the page's files. |
 | `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. Run `python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. Run `python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |

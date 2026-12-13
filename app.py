@@ -1410,6 +1410,21 @@ class PacksView(Gtk.Box):
         r.add_css_class("dim-label")
         return r
 
+    def _add_pack(self, group, row, warning):
+        """Add a pack's row to the group, with its warning (made for another Minecraft version)
+        on a row of its own right underneath."""
+        group.add(row)
+        if warning:
+            box = Gtk.Box(spacing=8, margin_start=12, margin_end=12, margin_top=6, margin_bottom=8)
+            box.append(Gtk.Image(icon_name="dialog-warning-symbolic", valign=Gtk.Align.START))
+            lbl = Gtk.Label(label=warning, xalign=0, wrap=True, hexpand=True)
+            lbl.add_css_class("caption")
+            box.append(lbl)
+            box.add_css_class("warning")
+            w = Adw.PreferencesRow(child=box, activatable=False, focusable=False)
+            w.set_tooltip_text(warning)
+            group.add(w)
+
     def _pack_row(self, title, subtitle, on=None, on_toggle=None, on_remove=None):
         """A row for one pack, with an on/off switch and a remove button when the callbacks are
         given.
@@ -1446,9 +1461,11 @@ class PacksView(Gtk.Box):
             g.add(self._empty_row("No data packs yet"))
         for it in items:
             sub = it["desc"] or ("zip file" if it["zip"] else "folder")
-            g.add(self._pack_row(it["name"], sub, it["enabled"],
-                                 lambda on, it=it: self._toggle_datapack(it, on),
-                                 lambda it=it: self._remove(it["name"], lambda: self._remove_datapack(it))))
+            warning = packs.warning_note(it.get("warning"), it["enabled"], it.get("forced"))
+            self._add_pack(g, self._pack_row(it["name"], sub, it["enabled"],
+                                             lambda on, it=it: self._toggle_datapack(it, on),
+                                             lambda it=it: self._remove(it["name"], lambda: self._remove_datapack(it))),
+                           warning)
         self.page.add(g)
 
         g = Adw.PreferencesGroup(
@@ -1471,7 +1488,8 @@ class PacksView(Gtk.Box):
             cb.connect("toggled", lambda b, n=r["name"]: b.get_active() and self._set_active_rp(n))
             row.add_prefix(cb)
             row.set_activatable_widget(cb)
-            g.add(row)
+            w = r.get("warning")
+            self._add_pack(g, row, w and w + " Players are told it may not work; you can still send it.")
         self.page.add(g)
         self._build_java_sending()
 
@@ -1553,6 +1571,8 @@ class PacksView(Gtk.Box):
                         it["name"], sub, it.get("enabled", True),
                         lambda on, it=it: self._toggle_bedrock(it, on),
                         lambda it=it: self._remove(it["name"], lambda: self._remove_bedrock(it)))
+                    self._add_pack(g, row, packs.warning_note(it.get("warning"), it.get("enabled", True), it.get("forced")))
+                    continue
                 g.add(row)
             if kind == packs.RESOURCE:
                 g.add(self._prop_switch("texturepack-required", "Players must accept resource packs",

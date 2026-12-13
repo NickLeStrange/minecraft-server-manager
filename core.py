@@ -916,8 +916,13 @@ class ServerController:
     def _prepare_packs(self):
         """Apply pack choices before the server starts (it reads them only at startup)."""
         try:
+            # packs made for another Minecraft version can stop the server starting: turned off
+            # (unless the user turned them on anyway)
+            for msg in self.packs.turn_off_mismatched():
+                self.log("[Manager] " + msg, "warn")
             if not self.is_java:
                 self.packs.sync_bedrock_world()
+                self._save_cfg()
                 return
             try:
                 for msg in self.packs.sync_level_dat():

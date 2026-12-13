@@ -109,6 +109,8 @@ input[type=number] { width: 8em; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--grass); }
 input:focus-visible, select:focus-visible, textarea:focus-visible, .btn:focus-visible, a:focus-visible { outline: 3px solid var(--note); outline-offset: 1px; }
 .error { color: var(--warn); font-weight: 600; }
+.pack-warning { color: #9a5b00; font-size: .9rem; font-weight: 600; margin-top: 4px; }
+html[data-theme="night"] .pack-warning { color: #ffc861; }
 .ok { color: var(--tip); font-weight: 600; }
 
 /* ---- server page ---- */

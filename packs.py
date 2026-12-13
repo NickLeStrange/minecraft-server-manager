@@ -151,10 +151,8 @@ def _version_list(v):
     return out + [0] * (3 - len(out))
 
 
-def _java_desc(path):
-    """The description from a Java pack's pack.mcmeta (folder or zip), as plain text. "" if
-    unreadable.
-    """
+def _java_mcmeta(path):
+    """The "pack" part of a Java pack's pack.mcmeta (folder or zip), or {} if unreadable."""
     try:
         if os.path.isdir(path):
             with open(os.path.join(path, "pack.mcmeta"), "rb") as f:
@@ -162,9 +160,157 @@ def _java_desc(path):
         else:
             with zipfile.ZipFile(path) as z:
                 data = z.read("pack.mcmeta")
-        return _clean_text(_component_text(_loads(data).get("pack", {}).get("description", "")))
+        pack = _loads(data).get("pack", {})
+        return pack if isinstance(pack, dict) else {}
     except (OSError, KeyError, ValueError, AttributeError, zipfile.BadZipFile):
+        return {}
+
+
+def _java_desc(path):
+    """The description from a Java pack's pack.mcmeta (folder or zip), as plain text. "" if
+    unreadable.
+    """
+    try:
+        return _clean_text(_component_text(_java_mcmeta(path).get("description", "")))
+    except (ValueError, AttributeError):
         return ""
+
+
+# --------------------------------------------------------------------------
+# Is a pack made for this server's version?
+# --------------------------------------------------------------------------
+# Java packs say which "pack formats" they work with (pack.mcmeta), and the server's server.jar
+# says which format it needs (version.json). A pack made for another version can stop the server
+# starting ("Failed to load datapacks"), so such packs are turned off until the user turns them
+# on anyway. Bedrock packs say the oldest game version they need (min_engine_version).
+
+_FORMATS = {}       # server.jar path -> ((mtime, size), formats)
+_TOP = 1 << 30      # "any minor version"
+
+
+def server_formats(directory):
+    """The pack formats a Java server needs, from its server.jar: {"data": (major, minor),
+    "resource": (major, minor)}, or None if it can't be told (no server.jar, or an old one)."""
+    jar = os.path.join(directory, "server.jar")
+    try:
+        st = os.stat(jar)
+    except OSError:
+        return None
+    key = (st.st_mtime, st.st_size)
+    hit = _FORMATS.get(jar)
+    if hit and hit[0] == key:
+        return hit[1]
+    out = None
+    try:
+        with zipfile.ZipFile(jar) as z:
+            pv = json.loads(z.read("version.json")).get("pack_version")
+        if isinstance(pv, int):
+            out = {"data": (pv, 0), "resource": (pv, 0)}
+        elif isinstance(pv, dict):
+            if "data_major" in pv:          # 1.21.9 and later: major and minor
+                out = {"data": (int(pv["data_major"]), int(pv.get("data_minor", 0))),
+                       "resource": (int(pv["resource_major"]), int(pv.get("resource_minor", 0)))}
+            elif "data" in pv:              # 1.18 to 1.21.8
+                out = {"data": (int(pv["data"]), 0), "resource": (int(pv["resource"]), 0)}
+    except (OSError, KeyError, ValueError, TypeError, zipfile.BadZipFile):
+        out = None
+    _FORMATS[jar] = (key, out)
+    return out
+
+
+def _fmt(v, top=False):
+    """A format from pack.mcmeta (a number, or [major, minor]) as (major, minor). As a top limit
+    a plain number means any minor version of it."""
+    if isinstance(v, bool):
+        raise ValueError("not a format")
+    if isinstance(v, (int, float)):
+        return (int(v), _TOP if top else 0)
+    if isinstance(v, list) and v and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v):
+        return (int(v[0]), int(v[1]) if len(v) > 1 else (_TOP if top else 0))
+    raise ValueError("not a format")
+
+
+def pack_formats(pack):
+    """The formats a Java pack works with, from its pack.mcmeta "pack" part: (lowest, highest)
+    as (major, minor) pairs, or None if it doesn't say."""
+    try:
+        if "min_format" in pack or "max_format" in pack:        # 1.21.9 and later
+            lo = _fmt(pack["min_format"]) if "min_format" in pack else None
+            hi = _fmt(pack["max_format"], top=True) if "max_format" in pack else None
+            if lo is None or hi is None:
+                base = pack_formats({k: v for k, v in pack.items() if k not in ("min_format", "max_format")})
+                if base is None:
+                    return None
+                lo, hi = lo or base[0], hi or base[1]
+            return lo, hi
+        sf = pack.get("supported_formats")
+        if sf is not None:
+            if isinstance(sf, dict):
+                return _fmt(sf["min_inclusive"]), _fmt(sf["max_inclusive"], top=True)
+            if isinstance(sf, list) and len(sf) == 2:
+                return _fmt(sf[0]), _fmt(sf[1], top=True)
+            return _fmt(sf), _fmt(sf, top=True)
+        if "pack_format" in pack:
+            return _fmt(pack["pack_format"]), _fmt(pack["pack_format"], top=True)
+    except (KeyError, ValueError, TypeError, IndexError):
+        return None
+    return None
+
+
+def _show(f):
+    """A format for people: 101, or 107.1."""
+    return str(f[0]) if f[1] in (0, _TOP) else f"{f[0]}.{f[1]}"
+
+
+def format_warning(pack, need, what):
+    """Why a Java pack may not work on a server needing format `need` (major, minor), or None if
+    it should. what: "data pack" or "resource pack"."""
+    rng = pack_formats(pack)
+    if rng is None or need is None:
+        return None
+    lo, hi = rng
+    if lo <= need <= hi:
+        return None
+    made = _show(lo) if (lo[0], lo[1]) == (hi[0], 0 if hi[1] == _TOP else hi[1]) else f"{_show(lo)} to {_show(hi)}"
+    older = hi < need
+    return (f"Made for {'an older' if older else 'a newer'} Minecraft version ({what} format {made}; "
+            f"this server needs {_show(need)}).")
+
+
+def bedrock_warning(min_engine, server_version):
+    """Why a Bedrock pack may not work on this server, or None: it needs a newer game version."""
+    try:
+        need = [int(x) for x in list(min_engine)[:3]]
+        have = [int(x) for x in re.findall(r"\d+", server_version or "")[:3]]
+    except (TypeError, ValueError):
+        return None
+    if len(need) < 3 or len(have) < 3 or need <= have:
+        return None
+    return (f"Made for a newer Minecraft version ({'.'.join(map(str, need))} or later; "
+            f"this server is {'.'.join(map(str, have))}).")
+
+
+def _bedrock_min_engine(folder):
+    """min_engine_version from a Bedrock pack folder's manifest.json, or None."""
+    try:
+        with open(os.path.join(folder, "manifest.json"), "rb") as f:
+            return _loads(f.read())["header"].get("min_engine_version")
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return None
+
+
+TURNED_OFF = " It was turned off so the server can start: turn it on to use it anyway."
+
+
+def warning_note(warning, enabled, forced):
+    """A pack's warning with what it means for it now (for the Packs tab), or None."""
+    if not warning:
+        return None
+    if not enabled:
+        return warning + " It's off: turn it on to use it anyway."
+    if forced:
+        return warning + " You turned it on anyway: if the server won't start, turn it off."
+    return warning + " It will be turned off when the server next starts; to keep it on, turn it off and on again."
 
 
 # --------------------------------------------------------------------------
@@ -392,6 +538,7 @@ def _bedrock_manifest(src):
         "desc": _lang(src, h.get("description", "")),
         "kind": kind,
         "types": ", ".join(sorted(t for t in types if t)),
+        "min_engine": h.get("min_engine_version"),
     }
 
 
@@ -623,6 +770,69 @@ class PackManager:
         """The server folder."""
         return self.ctrl.directory
 
+    # ---- packs made for another version ---------------------------------------
+    # cfg["packs_forced"]: packs the user turned on although they were made for another version
+    # ("data/<name>" or "bedrock/<uuid>"); they're left on.
+    def forced(self, key):
+        """True if the user turned this pack on anyway."""
+        return key in self.cfg.get("packs_forced", [])
+
+    def set_forced(self, key, on):
+        """Remember (or forget) that the user turned this pack on anyway. Main thread only."""
+        lst = [k for k in self.cfg.get("packs_forced", []) if k != key]
+        if on:
+            lst.append(key)
+        if lst:
+            self.cfg["packs_forced"] = lst
+        else:
+            self.cfg.pop("packs_forced", None)
+
+    def datapack_warning(self, path):
+        """Why this data pack may not work on this server's version, or None."""
+        need = (server_formats(self.root) or {}).get("data")
+        return format_warning(_java_mcmeta(path), need, "data pack")
+
+    def rp_warning(self, path):
+        """Why this resource pack may not work on this server's version, or None."""
+        need = (server_formats(self.root) or {}).get("resource")
+        return format_warning(_java_mcmeta(path), need, "resource pack")
+
+    def bedrock_rec_warning(self, rec):
+        """Why this Bedrock pack may not work on this server's version, or None."""
+        me = rec.get("min_engine")
+        if me is None:
+            me = _bedrock_min_engine(self.bedrock_path(rec))
+        return bedrock_warning(me, self.cfg.get("version"))
+
+    def turn_off_mismatched(self):
+        """Before the server starts: turn off packs made for another version that the user
+        didn't turn on anyway (they can stop the server starting). Main thread only. Returns
+        messages to show."""
+        msgs = []
+        if self.ctrl.is_java:
+            for d in self.list_datapacks():
+                if d["enabled"] and d["warning"] and not self.forced("data/" + d["name"]):
+                    try:
+                        self.set_datapack_enabled(d, False)
+                    except OSError as e:
+                        msgs.append(f"Data pack {d['name']}: {d['warning']} It couldn't be turned off ({e}).")
+                        continue
+                    msgs.append(f"Data pack {d['name']} was turned off. {d['warning']}"
+                                " Turn it on in the Packs tab to use it anyway.")
+        else:
+            changed = False
+            for rec in self.cfg.get("bedrock_packs", []):
+                if rec.get("enabled", True) and os.path.isdir(self.bedrock_path(rec)) \
+                        and not self.forced("bedrock/" + rec["uuid"]):
+                    w = self.bedrock_rec_warning(rec)
+                    if w:
+                        rec["enabled"] = False
+                        changed = True
+                        msgs.append(f"{rec['name']} was turned off. {w} Turn it on in the Packs tab to use it anyway.")
+            if changed:
+                self.sync_bedrock_world()
+        return msgs
+
     # ---- Java data packs -------------------------------------------------
     def datapack_dir(self):
         """Where the world's turned-on data packs are: <world>/datapacks."""
@@ -646,7 +856,8 @@ class PackManager:
                         or (os.path.isfile(p) and n.lower().endswith(".zip"))):
                     continue
                 out.append({"name": n, "path": p, "enabled": enabled, "desc": _java_desc(p),
-                            "zip": os.path.isfile(p)})
+                            "zip": os.path.isfile(p), "warning": self.datapack_warning(p),
+                            "forced": self.forced("data/" + n)})
         return sorted(out, key=lambda x: x["name"].lower())
 
     def sync_level_dat(self):
@@ -654,8 +865,12 @@ class PackManager:
         present = {d["name"] for d in self.list_datapacks() if d["enabled"]}
         return sync_level_dat(self.ctrl.world_dir(), present)
 
-    def set_datapack_enabled(self, item, on):
-        """Turn a data pack on or off by moving it between the datapacks and disabled folders."""
+    def set_datapack_enabled(self, item, on, by_user=False):
+        """Turn a data pack on or off by moving it between the datapacks and disabled folders.
+        by_user: the user did it, so a pack made for another version that they turn on stays on
+        (and one they turn off is no longer remembered as wanted)."""
+        if by_user:
+            self.set_forced("data/" + item["name"], bool(on and item.get("warning")))
         dest_dir = self.datapack_dir() if on else self.disabled_dir()
         os.makedirs(dest_dir, exist_ok=True)
         dest = os.path.join(dest_dir, item["name"])
@@ -664,18 +879,28 @@ class PackManager:
         shutil.move(item["path"], dest)
 
     def _install_datapack(self, src):
-        """Copy a data pack into the server and return its name.
+        """Copy a data pack into the server. Returns (its name, the warning if it was added
+        turned off because it's made for another version, else None).
 
-        A pack that is turned off stays off when it's replaced by a newer copy. It is copied
-        under a temporary ".part" name first, so a half-finished copy is never loaded by the
-        server.
+        A pack that is turned off stays off when it's replaced by a newer copy, and one made for
+        another version is added turned off (unless the user turned it on anyway before). It is
+        copied under a temporary ".part" name first, so a half-finished copy is never loaded by
+        the server.
         """
         name = safe_name(src.label)
         whole_zip = isinstance(src, _ZipSource) and src.whole
         if whole_zip and not name.lower().endswith(".zip"):
             name += ".zip"
         was_off = os.path.lexists(os.path.join(self.disabled_dir(), name))
-        target = self.disabled_dir() if was_off else self.datapack_dir()
+        warn = None
+        try:
+            meta = _loads(src.read("pack.mcmeta")).get("pack", {})
+            warn = format_warning(meta if isinstance(meta, dict) else {},
+                                  (server_formats(self.root) or {}).get("data"), "data pack")
+        except (OSError, KeyError, ValueError, AttributeError, zipfile.BadZipFile):
+            pass
+        turned_off = bool(warn) and not was_off and not self.forced("data/" + name)
+        target = self.disabled_dir() if (was_off or turned_off) else self.datapack_dir()
         os.makedirs(target, exist_ok=True)
         tmp = os.path.join(target, f".{name}.part")
         _clear(tmp)
@@ -688,7 +913,7 @@ class PackManager:
             if os.path.lexists(old):
                 remove_path(old)
         os.replace(tmp, os.path.join(target, name))
-        return name
+        return name, (warn if turned_off else None)
 
     # ---- Java resource packs ---------------------------------------------
     def rp_dir(self):
@@ -708,7 +933,7 @@ class PackManager:
             if n.startswith(".") or not os.path.isfile(p) or not n.lower().endswith(".zip"):
                 continue
             out.append({"name": n, "path": p, "desc": _java_desc(p), "size": os.path.getsize(p),
-                        "active": n == active})
+                        "active": n == active, "warning": self.rp_warning(p)})
         return out
 
     def _install_java_rp(self, src):
@@ -794,7 +1019,9 @@ class PackManager:
         out = []
         for rec in self.cfg.get("bedrock_packs", []):
             if rec["kind"] == kind:
-                out.append(dict(rec, missing=not os.path.isdir(self.bedrock_path(rec))))
+                missing = not os.path.isdir(self.bedrock_path(rec))
+                out.append(dict(rec, missing=missing, warning=None if missing else self.bedrock_rec_warning(rec),
+                                forced=self.forced("bedrock/" + rec["uuid"])))
         return out
 
     def _find_bedrock(self, uuid):
@@ -802,9 +1029,11 @@ class PackManager:
         return next((p for p in self.cfg.get("bedrock_packs", []) if p["uuid"] == uuid), None)
 
     def set_bedrock_enabled(self, uuid, on):
-        """Turn a Bedrock pack on or off for the world."""
+        """Turn a Bedrock pack on or off for the world (the user did it: a pack made for another
+        version that they turn on stays on)."""
         rec = self._find_bedrock(uuid)
         if rec:
+            self.set_forced("bedrock/" + uuid, bool(on and self.bedrock_rec_warning(rec)))
             rec["enabled"] = on
             self.sync_bedrock_world()
 
@@ -813,6 +1042,7 @@ class PackManager:
         rec = self._find_bedrock(uuid)
         if not rec:
             return
+        self.set_forced("bedrock/" + uuid, False)
         self.bedrock_packs().remove(rec)
         path = self.bedrock_path(rec)
         if os.path.lexists(path):
@@ -904,9 +1134,15 @@ class PackManager:
                 if os.path.lexists(dest):
                     remove_path(dest)
                 os.replace(tmp, dest)
+            warn = bedrock_warning(info["min_engine"], self.cfg.get("version"))
+            off = bool(warn) and not self.forced("bedrock/" + info["uuid"]) and not (old and not old.get("enabled", True))
             rec = {"uuid": info["uuid"], "version": info["version"], "kind": kind,
                    "name": info["name"], "desc": info["desc"], "folder": folder,
-                   "enabled": old.get("enabled", True) if old else True}
+                   "enabled": False if off else (old.get("enabled", True) if old else True)}
+            if info["min_engine"] is not None:
+                rec["min_engine"] = info["min_engine"]
+            if off:
+                errors.append(f"{info['name']}: {warn}{TURNED_OFF}")
             known[rec["uuid"]] = rec
             records.append(rec)
             added.append((kind, info["name"]))
@@ -931,12 +1167,18 @@ class PackManager:
                                   "assets folder (resource pack).")
                     continue
                 if has_data:
-                    added.append((DATAPACK, self._install_datapack(src)))
+                    name, off = self._install_datapack(src)
+                    added.append((DATAPACK, name))
+                    if off:
+                        errors.append(f"{name}: {off}{TURNED_OFF}")
                 if has_assets:
                     name, warn = self._install_java_rp(src)
                     added.append((RESOURCE, name))
                     if warn:
                         errors.append(warn)
+                    rp_warn = self.rp_warning(os.path.join(self.rp_dir(), name))
+                    if rp_warn:
+                        errors.append(f"{name}: {rp_warn} Players are told it may not work.")
             except (OSError, zipfile.BadZipFile, shutil.Error) as e:
                 errors.append(f"{src.label}: could not be copied ({e}).")
         return added, errors, []
