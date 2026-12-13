@@ -56,6 +56,10 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   setting marked), the computer's memory split into this server and everything else, and the
   size of the active world. Read from /proc every 2 seconds, kept per server. It can be hidden,
   and hides itself in narrow windows.
+- **Servers keep running when the window closes:** the servers run in a background service
+  (started by the app when needed, one per user). Closing the app while servers run asks
+  whether to keep them running or stop them safely. Opening the app again shows them as they
+  are, console history included. The service stops by itself when nothing is left to do.
 - **Run in the background:** an option in the menu (off by default). When it's on, closing or
   minimizing the window hides it to a system tray icon (servers keep running). Click the icon
   to show the window again, or right-click for server status and Quit. Uses the
@@ -132,6 +136,9 @@ the docstring at the top of each file.
 | File | What it does |
 |---|---|
 | `app.py` | The window and its tabs (GTK 4 and libadwaita). Run this file to start the app. |
+| `service.py` | The background service that runs the servers. It listens on a Unix socket only this user can reach, and keeps running when the window closes. |
+| `actions.py` | Everything that can be done to the servers, as named actions, each with the permission it needs and checks on every value it's given. |
+| `client.py` | The window's connection to the service, and mirrors of the servers that the window shows. |
 | `core.py` | The servers themselves: downloading, starting and stopping, console output, players, `server.properties`. No widgets. |
 | `packs.py` | Data packs, resource packs and Bedrock add-ons. It also shares a resource pack with players over HTTP. |
 | `completion.py` | Auto-complete in the command box, for both Java and Bedrock. |
@@ -141,6 +148,11 @@ the docstring at the top of each file.
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |
 
-Slow work, such as downloads, folder scans and backups, runs in background threads via
-`core.run_async`. Widgets are only changed on the GTK main thread, and `core.ui` schedules
-a call there.
+The window never changes a server itself. It asks the service to run an action (such as
+`server.start` or `backups.restore`) and shows the events the service sends back (console
+lines, state changes, progress). The service writes its log to
+`~/.cache/mc-server-manager/service.log`.
+
+Slow work, such as downloads, folder scans and backups, runs in the service's background
+threads via `core.run_async`. Widgets are only changed on the GTK main thread, and `core.ui`
+schedules a call there.

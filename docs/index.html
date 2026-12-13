@@ -335,13 +335,20 @@ footer .panel { display: inline-block; max-width: 900px; }
         <tr><td><b>Working</b></td><td>Busy downloading an update or making a backup.</td></tr>
       </table>
       <p><b>Stop</b> always saves the world first. If the server ever crashes, the app restarts it by itself (it gives up after 3 crashes in 10 minutes, so it doesn't loop forever). If a server stops responding completely, use <b>☰ → Force Kill Server</b>. That's a last resort, because the latest changes may not be saved.</p>
-      <p>When you close the app, it safely stops any running servers first.</p>
+      <h3>Closing the app: your servers can keep running</h3>
+      <p>Your servers don't run inside the app's window. They run in a small <b>background service</b> that the app starts for you, so they can keep going after you close the window. When you close the app while a server is running, it asks what you want:</p>
+      <ul>
+        <li><b>Keep Running</b>: the window closes, and your servers keep running for your players. Open the app again any time to see them, with their console, players and graphs just as they were.</li>
+        <li><b>Stop Servers &amp; Quit</b>: every server saves its world and stops safely, then the app and the service close.</li>
+        <li><b>Cancel</b>: nothing changes and the window stays open.</li>
+      </ul>
+      <p>If no server is running, the app just closes. The background service closes by itself when there's nothing left for it to do.</p>
 
       <h3>Keeping the app running in the background</h3>
       <p>Want your servers to keep running without the app's window in the way? Open the menu <b>☰</b> and switch on <b>Run in Background (System Tray)</b>. It's off until you turn it on. Then:</p>
       <ul>
         <li>Closing the window, or clicking its <b>minimize</b> button (the <b>_</b> at the top right), hides it. The app leaves the dock and keeps running as a small icon in the <b>system tray</b> at the top right of the screen. Your servers keep going.</li>
-        <li><b>Click the tray icon</b> to bring the window back. <b>Right-click</b> it to see which servers are running, or to <b>Quit</b>. Quitting stops your servers safely first, just like before.</li>
+        <li><b>Click the tray icon</b> to bring the window back. <b>Right-click</b> it to see which servers are running, or to <b>Quit</b>. Quitting asks whether to keep your servers running or stop them, just like closing the window.</li>
         <li>Starting the app again from your app list also brings the window back.</li>
       </ul>
       <div class="callout note"><b class="t">Good to know</b>On Ubuntu, tray icons come from the <b>Ubuntu AppIndicators</b> extension, which is on by default. If it's off, the app tells you, and you can turn it on in the <b>Extensions</b> app. Keyboard shortcuts that minimize windows (like <kbd>Super</kbd>+<kbd>H</kbd>) still minimize the app normally, so use the window's own minimize button to send it to the tray.</div>

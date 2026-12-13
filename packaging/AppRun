@@ -13,6 +13,8 @@
 # Options:  --install     add the app to the desktop's application menu (for this user)
 #           --uninstall   remove it again
 #           --check       print the bundled GTK and libadwaita versions and exit
+#           --service     run the background service that keeps the servers running (the app
+#                         starts it by itself when needed)
 
 set -e
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -90,6 +92,11 @@ from gi.repository import Gtk, Adw
 import sys
 print(f"Python {sys.version.split()[0]}, GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}, "
       f"libadwaita {Adw.get_major_version()}.{Adw.get_minor_version()}.{Adw.get_micro_version()}")'
+fi
+
+if [ "$1" = "--service" ]; then
+  shift
+  exec "$U/bin/python3" -E -s "$U/share/mc-server-manager/service.py" "$@"
 fi
 
 # -E -s: ignore the user's PYTHONPATH/PYTHONHOME and personal packages; they belong to another Python.

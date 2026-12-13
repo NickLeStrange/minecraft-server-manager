@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+import client  # noqa: E402
 import core  # noqa: E402
 import schedule as S  # noqa: E402
 from core import State  # noqa: E402
@@ -515,9 +516,24 @@ class ScheduleView(Gtk.Box):
         """The shared template list."""
         return self.win.cfg.data["templates"]
 
-    def _save(self):
-        """Save the app settings."""
-        self.win.cfg.save()
+    def _save(self, *parts):
+        """Send changed parts of the settings to the background service, which checks and saves
+        them: "messages", "join", "restart", "backup" (this server's schedule), "templates"
+        (shared by all servers), "backup_keep" or "backup_dir". If the service refuses, the tab
+        goes back to the saved settings."""
+        c = self.ctrl
+        try:
+            for part in parts:
+                if part == "templates":
+                    self.win.client.call_sync("templates.set", {"templates": self.templates})
+                elif part in ("backup_keep", "backup_dir"):
+                    c.call_sync("server.cfg.set", {"key": part, "value": c.cfg.get(part, 10 if part == "backup_keep" else "")})
+                else:
+                    c.call_sync("schedule.set", {"part": part, "value": S.plan(c.cfg)[part]})
+        except client.ServiceError as e:
+            self.win.toast(f"Not saved: {e}")
+            self.win.resync(c)
+            GLib.idle_add(lambda: (self.rebuild(), False)[1])
 
     def load(self, ctrl):
         """Show the schedule of this server (None when there are no servers)."""
@@ -628,7 +644,7 @@ class ScheduleView(Gtk.Box):
         m["enabled"] = on
         if on:
             m["last"] = time.time()
-        self._save()
+        self._save("messages")
         self.refresh()
 
     def _send_now(self, m):
@@ -636,10 +652,11 @@ class ScheduleView(Gtk.Box):
         c = self.ctrl
         if c.state != State.RUNNING:
             return self.win.toast("The server isn't running.")
-        t = self._template(m.get("template"))
-        if self.win.scheduler.send(c, t):
-            m["last"] = time.time()
-            self._save()
+        try:
+            sent = c.call_sync("schedule.send_message", {"id": m.get("id")})
+        except client.ServiceError as e:
+            return self.win.toast(str(e))
+        if sent:
             self.win.toast("Sent.")
         else:
             self.win.toast("Not sent: nobody is online." if not c.players else "Couldn't send it.")
@@ -648,13 +665,13 @@ class ScheduleView(Gtk.Box):
         """Store a new or changed repeating message."""
         if is_new:
             self.plan["messages"].append(m)
-        self._save()
+        self._save("messages")
         self.rebuild()
 
     def remove_message(self, m):
         """Delete a repeating message."""
         self.plan["messages"].remove(m)
-        self._save()
+        self._save("messages")
         self.rebuild()
 
     # ---- join messages -----------------------------------------------------
@@ -685,7 +702,7 @@ class ScheduleView(Gtk.Box):
             row.set_subtitle("Shown " + " · ".join(bits))
             sw = Gtk.Switch(active=m.get("enabled", True), valign=Gtk.Align.CENTER, tooltip_text="On or off")
             sw.connect("notify::active", lambda s, _p, m=m: (m.__setitem__("enabled", s.get_active()),
-                                                            self._save(), GLib.idle_add(self.rebuild)))
+                                                            self._save("join"), GLib.idle_add(self.rebuild)))
             row.add_suffix(self._icon_button("document-edit-symbolic", "Change",
                                              lambda m=m: JoinDialog(self, m, False).present(self.win)))
             row.add_suffix(sw)
@@ -696,13 +713,13 @@ class ScheduleView(Gtk.Box):
         """Store a new or changed join message."""
         if is_new:
             self.plan["join"].append(m)
-        self._save()
+        self._save("join")
         self.rebuild()
 
     def remove_join(self, m):
         """Delete a join message."""
         self.plan["join"].remove(m)
-        self._save()
+        self._save("join")
         self.rebuild()
 
     # ---- templates ---------------------------------------------------------
@@ -738,7 +755,7 @@ class ScheduleView(Gtk.Box):
                 self.templates.append(new)
             else:
                 self.templates[self.templates.index(t)] = new
-            self._save()
+            self._save("templates")
             self.rebuild()
         TemplateEditor(self.win, base, done).present(self.win)
 
@@ -748,7 +765,7 @@ class ScheduleView(Gtk.Box):
         c = copy.deepcopy(t)
         c.update(id=S.new_id(), name=t["name"] + " (copy)")
         self.templates.insert(self.templates.index(t) + 1, c)
-        self._save()
+        self._save("templates")
         self.rebuild()
 
     def _uses(self, tid):
@@ -775,7 +792,7 @@ class ScheduleView(Gtk.Box):
         def go():
             """The user agreed: delete it."""
             self.templates.remove(t)
-            self._save()
+            self._save("templates")
             self.rebuild()
         _alert(self.win, f"Delete “{t['name']}”?", "This can't be undone.", "Delete", go, destructive=True)
 
@@ -901,7 +918,7 @@ class ScheduleView(Gtk.Box):
                 unit.set_selected(0)
                 self.win.toast("The shortest restart schedule is every 10 minutes.")
             show_mode()
-            self._save()
+            self._save("restart")
             self.refresh()
         for w, sig in ((en, "notify::active"), (mode, "notify::selected"), (every, "notify::value"),
                        (unit, "notify::selected"), (wt, "notify::selected"), (cd, "notify::active"),
@@ -921,7 +938,7 @@ class ScheduleView(Gtk.Box):
             row.remove_css_class("error")
             r["times"] = ts
             row.set_text(", ".join(ts))
-            self._save()
+            self._save("restart")
             self.refresh()
         times.connect("apply", apply_times)
 
@@ -935,7 +952,7 @@ class ScheduleView(Gtk.Box):
             row.remove_css_class("error")
             r["warn"] = ws
             row.set_text(", ".join(str(w) for w in ws))
-            self._save()
+            self._save("restart")
             self.refresh()
         warn.connect("apply", apply_warn)
         self.page.add(g)
@@ -956,7 +973,7 @@ class ScheduleView(Gtk.Box):
                                       ", and this app's settings for the server")
         for w in (world, conf):
             w.connect("notify::active", lambda *_: (b.update(world=world.get_active(), config=conf.get_active()),
-                                                    self._save()))
+                                                    self._save("backup")))
             g.add(w)
 
         folder = Adw.ActionRow(title="Backup folder", subtitle=S.backup_dir(cfg))
@@ -974,7 +991,7 @@ class ScheduleView(Gtk.Box):
         keep.set_subtitle("Older automatic backups are deleted. 0 keeps them all. Manual backups are never deleted.")
         keep.set_value(int(cfg.get("backup_keep", 10)))
         keep.connect("notify::value", lambda *_: (cfg.__setitem__("backup_keep", int(keep.get_value())),
-                                                  self._save()))
+                                                  self._save("backup_keep")))
         g.add(keep)
         now = Adw.ActionRow(title="Back up now", subtitle="Saves the world and settings while the server is stopped.")
         nb = Gtk.Button(label="Back Up", valign=Gtk.Align.CENTER)
@@ -1011,5 +1028,5 @@ class ScheduleView(Gtk.Box):
         if path and not os.access(path, os.W_OK):
             return self.win.toast("That folder can't be written to.")
         self.ctrl.cfg["backup_dir"] = path
-        self._save()
+        self._save("backup_dir")
         self.rebuild()

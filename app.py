@@ -3,8 +3,16 @@
 Minecraft Java and Bedrock dedicated servers on Ubuntu.
 
 This file is the user interface; start the app with `python3 app.py`.
+
+The servers run in a background service (service.py), so they keep running when the window is
+closed; the window talks to it through client.py, and every change goes through one of the
+named actions in actions.py (which are also what the web portal will use).
+
 The other modules:
 
+  service.py      the background service: owns the servers, listens on a private Unix socket
+  actions.py      everything that can be done (start, back up, change settings…), with checks
+  client.py       the window's connection to the service, and mirrors of the servers
   core.py         servers themselves: download, start/stop, console, players, settings file
   packs.py        data packs, resource packs and Bedrock add-ons; shares resource packs over HTTP
   completion.py   the command box's auto-complete (command trees for Java and Bedrock)
@@ -14,8 +22,8 @@ The other modules:
   restore_ui.py   the "Restore a Backup" dialog
   tray.py         the system tray icon (StatusNotifierItem over D-Bus)
 
-Threads: slow work (downloads, scanning folders, backups) runs in background threads via
-core.run_async; widgets are only touched on the GTK main thread (core.ui schedules a call there).
+Threads: slow work (downloads, scanning folders, backups) runs in the service's background
+threads; widgets are only touched on the GTK main thread (core.ui schedules a call there).
 
 Layout of this file, top to bottom: the command picker data, small helpers, NewServerDialog,
 CommandBar (the command box), SettingsView, PacksView, the resource graphs (Graph, MemoryBar,
@@ -27,7 +35,6 @@ import re
 import subprocess
 import sys
 import time
-import uuid
 
 import gi
 
@@ -36,6 +43,7 @@ gi.require_version("Adw", "1")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+import client  # noqa: E402
 import completion  # noqa: E402
 import core  # noqa: E402
 import packs  # noqa: E402
@@ -370,16 +378,16 @@ class NewServerDialog(Adw.Dialog):
     """The "Set up a new server" dialog.
 
     The user picks Java or Bedrock, a name, a version and a folder. The version lists are fetched
-    from Mojang in the background when an edition is first chosen. "Download & Create" downloads
-    the official server into the folder (core.create_server) and adds it to the app; with "Use an
-    existing server folder" on, nothing is downloaded and the folder is just added.
+    by the background service when an edition is first chosen. "Download & Create" has the
+    service download the official server into the folder and add it (the server.create action);
+    with "Use existing server files" on, nothing is downloaded and the folder is just added.
     """
     def __init__(self, win):
         """Build the form. win: the main window, which receives the new server."""
         super().__init__(title="Set up a new server", content_width=580, content_height=700)
         self.win = win
-        self._java = None        # (latest, [(id, url)])
-        self._bedrock = None     # {'release': url, 'preview': url}
+        self._java = None        # {"latest": id, "versions": [id, …]}
+        self._bedrock = None     # {"release": version, "preview": version}
         self._custom_dir = None
         self._busy = False
 
@@ -519,36 +527,40 @@ class NewServerDialog(Adw.Dialog):
             if self._java:
                 return self._fill_java()
             self._set_versions(["Loading versions…"])
-            core.run_async(core.java_releases, self._got_java, self._version_error)
+            self.win.client.call("versions.java", on_done=self._got_java)
         else:
             if self._bedrock:
                 return self._fill_bedrock()
             self._set_versions(["Loading versions…"])
-            core.run_async(core.bedrock_links, self._got_bedrock, self._version_error)
+            self.win.client.call("versions.bedrock", on_done=self._got_bedrock)
 
-    def _got_java(self, res):
-        """The Java version list arrived: (latest, [(version, url)])."""
+    def _got_java(self, ok, res):
+        """The Java version list arrived: {"latest", "versions"} (or the reason it didn't)."""
+        if not ok:
+            return self._version_error(res)
         self._java = res
         if self.edition == "java":
             self._fill_java()
 
-    def _got_bedrock(self, res):
-        """The Bedrock download links arrived: {"release": url, "preview": url}."""
+    def _got_bedrock(self, ok, res):
+        """The Bedrock versions arrived: {"release": version, "preview": version}."""
+        if not ok:
+            return self._version_error(res)
         self._bedrock = res
         if self.edition == "bedrock":
             self._fill_bedrock()
 
     def _fill_java(self):
         """Show the Java releases, newest first, marking the latest."""
-        latest, rel = self._java
-        self._set_versions([f"{v} (latest)" if v == latest else v for v, _ in rel])
+        latest = self._java["latest"]
+        self._set_versions([f"{v} (latest)" if v == latest else v for v in self._java["versions"]])
 
     def _fill_bedrock(self):
-        """Show the Bedrock release and preview builds (the version is read from the link)."""
+        """Show the Bedrock release and preview builds."""
         items = []
         for ch in ("release", "preview"):
             if ch in self._bedrock:
-                v = core.bedrock_version_from_url(self._bedrock[ch])
+                v = self._bedrock[ch]
                 items.append(f"Latest release — {v}" if ch == "release" else f"Preview — {v}")
         self._set_versions(items)
 
@@ -588,29 +600,18 @@ class NewServerDialog(Adw.Dialog):
             return self.status.set_text(
                 "That folder is not empty. Choose another folder or turn on “Use existing server files”.")
 
-        cfg = core.new_server_cfg(uuid.uuid4().hex, name, kind, d, int(self.mem_row.get_value()))
-        if existing:
+        params = {"name": name, "type": kind, "dir": d, "existing": existing, "eula": True,
+                  "mem_max": int(self.mem_row.get_value())}
+        if not existing:
+            idx = self.ver_row.get_selected()
             if kind == "java":
-                core.write_eula(d)
-                cfg["version"] = "existing"
+                if not self._java:
+                    return self.status.set_text("Version list not loaded yet.")
+                params["version"] = self._java["versions"][idx]
             else:
-                cfg["version"] = "existing"
-            self.win.add_server(cfg)
-            self.force_close()
-            return
-
-        idx = self.ver_row.get_selected()
-        if kind == "java":
-            if not self._java:
-                return self.status.set_text("Version list not loaded yet.")
-            vid, url = self._java[1][idx]
-            job = lambda: core.install_java(cfg, vid, url, self._progress, eula=True)  # noqa: E731
-        else:
-            if not self._bedrock:
-                return self.status.set_text("Version list not loaded yet.")
-            chans = [c for c in ("release", "preview") if c in self._bedrock]
-            url = self._bedrock[chans[idx]]
-            job = lambda: core.install_bedrock(cfg, url, self._progress)  # noqa: E731
+                if not self._bedrock:
+                    return self.status.set_text("Version list not loaded yet.")
+                params["channel"] = [c for c in ("release", "preview") if c in self._bedrock][idx]
 
         self._busy = True
         self.set_can_close(False)
@@ -619,35 +620,28 @@ class NewServerDialog(Adw.Dialog):
         self.status.set_text("Downloading…")
         self._sync_sensitivity()
 
-        def ok(_):
-            """Setup finished: add the server to the app and close the dialog."""
+        def finished(ok, res):
+            """The service set the server up (it is in the list already), or couldn't."""
             self._busy = False
             self.set_can_close(True)
-            self.win.add_server(cfg)
-            self.force_close()
-
-        def fail(e):
-            """Setup failed: unlock the form and show the error."""
-            self._busy = False
-            self.set_can_close(True)
+            if ok:
+                self.win.server_added(res["id"])
+                return self.force_close()
             self.create_btn.set_sensitive(True)
             self.progress.set_visible(False)
             self._sync_sensitivity()
-            self.status.set_text(f"Setup failed: {e}")
+            self.status.set_text(f"Setup failed: {res}")
 
-        core.run_async(job, ok, fail)
+        self.win.client.call("server.create", params, finished, self._progress)
 
-    def _progress(self, done, total):
-        """Download progress callback (called from the download thread)."""
-        def upd():
-            """Update the progress bar and text (on the GTK thread)."""
-            if total:
-                self.progress.set_fraction(done / total)
-                self.status.set_text(f"Downloading… {done // 1048576} of {total // 1048576} MB")
-            else:
-                self.progress.pulse()
-                self.status.set_text(f"Downloading… {done // 1048576} MB")
-        ui(upd)
+    def _progress(self, done, total, _text=""):
+        """Download progress, reported by the service."""
+        if total:
+            self.progress.set_fraction(done / total)
+            self.status.set_text(f"Downloading… {done // 1048576} of {total // 1048576} MB")
+        else:
+            self.progress.pulse()
+            self.status.set_text(f"Downloading… {done // 1048576} MB")
 
 
 # --------------------------------------------------------------------------
@@ -1184,8 +1178,8 @@ class SettingsView(Gtk.Box):
 
             def apply_java(r):
                 """Save the Java path the user typed and check Java again."""
-                self._set_cfg("java_path", r.get_text().strip())
-                self.win.refresh_java_banner()
+                if self._set_cfg("java_path", r.get_text().strip()):
+                    self.win.refresh_java_banner()
             jp.connect("apply", apply_java)
             g.add(jp)
 
@@ -1211,10 +1205,8 @@ class SettingsView(Gtk.Box):
         self.page.add(g)
 
     def _set_cfg(self, key, val):
-        """Save one of the app's per-server settings."""
-        if self.ctrl:
-            self.ctrl.cfg[key] = val
-            self.win.cfg.save()
+        """Save one of the app's per-server settings (the service checks it). True if saved."""
+        return self.win.set_cfg(self.ctrl, key, val)
 
     # -- property rows --
     def _make_row(self, key, val, ed):
@@ -1297,21 +1289,17 @@ class SettingsView(Gtk.Box):
         """
         if not self.changes or not self.ctrl:
             return
-        if self.props.changed_on_disk():
-            # The server (Java rewrites the file on start) changed it; merge.
-            self.props.load()
-        n = len(self.changes)
+        # The service reads the file again first (Java rewrites it when it starts), so only these
+        # edits are applied, and it restarts the server if asked.
         try:
-            self.props.save(self.changes)
-        except OSError as e:
+            snap = self.ctrl.call_sync("server.props.save", {"changes": self.changes, "restart": restart})
+        except client.ServiceError as e:
             self.win.toast(f"Could not save: {e}")
             return
-        self.ctrl._refresh_max_players()
-        self.ctrl.info(f"Saved {n} setting(s) to server.properties: " + ", ".join(self.changes))
+        self.ctrl._props = client.RemoteProps(snap)
         self.load(self.ctrl, force=True)
         self.win.refresh_status()
         if restart:
-            self.ctrl.restart()
             self.win.toast("Settings saved. Restarting server…")
         elif self.ctrl.is_active():
             self.win.toast("Settings saved. Restart the server to apply them.")
@@ -1380,11 +1368,12 @@ class PacksView(Gtk.Box):
         if ctrl is None:
             return
         try:
+            self.data = ctrl.call_sync("packs.list")
             if ctrl.is_java:
                 self._build_java()
             else:
                 self._build_bedrock()
-        except OSError as e:
+        except client.ServiceError as e:
             g = Adw.PreferencesGroup(title="Packs")
             g.add(Adw.ActionRow(title="Could not read the pack folders", subtitle=str(e)))
             self.page.add(g)
@@ -1442,16 +1431,15 @@ class PacksView(Gtk.Box):
 
     def _build_java(self):
         """The Java sections: data packs (on/off/remove) and the resource pack sent to players."""
-        c = self.ctrl
-        pm = c.packs
+        d = self.data
 
         g = Adw.PreferencesGroup(
             title="Data packs",
-            description=f"Kept in {self._rel(pm.datapack_dir())}. Packs you turn off move to "
-                        f"{self._rel(pm.disabled_dir())}. While the server runs, changes apply at once "
+            description=f"Kept in {self._rel(d['datapack_dir'])}. Packs you turn off move to "
+                        f"{self._rel(d['disabled_dir'])}. While the server runs, changes apply at once "
                         "(the app runs /reload); otherwise at the next start. Packs that change world "
                         "generation only affect new worlds and chunks nobody has visited yet.")
-        items = pm.list_datapacks()
+        items = d["datapacks"]
         if not items:
             g.add(self._empty_row("No data packs yet"))
         for it in items:
@@ -1466,7 +1454,7 @@ class PacksView(Gtk.Box):
             description="A Java server can't install a resource pack: it sends players a download link "
                         "when they join, and only one pack. Pick the pack to send. "
                         "This takes effect the next time the server starts.")
-        rps = pm.list_java_rps()
+        rps = d["rps"]
         none_btn = Gtk.CheckButton(active=not any(r["active"] for r in rps), valign=Gtk.Align.CENTER)
         none_row = Adw.ActionRow(title="No resource pack", subtitle="Players use their own packs.")
         none_row.add_prefix(none_btn)
@@ -1491,8 +1479,7 @@ class PacksView(Gtk.Box):
         Either this computer serves the file over HTTP (packs.PackHost, on rp_port) or the user
         gives their own download link. Also whether players must accept the pack.
         """
-        c, cfg, pm = self.ctrl, self.ctrl.cfg, self.ctrl.packs
-        self._ensure_port()
+        cfg, d = self.ctrl.cfg, self.data
         host = cfg.get("rp_mode", "host") == "host"
         g = Adw.PreferencesGroup(title="How players download it")
         mode = Adw.ComboRow(title="Download from", model=Gtk.StringList.new(
@@ -1504,17 +1491,17 @@ class PacksView(Gtk.Box):
         if host:
             port = Adw.SpinRow.new_with_range(1024, 65535, 1)
             port.set_title("Port for sharing the pack (TCP)")
-            port.set_value(pm.host_port())
+            port.set_value(d["host_port"])
             port.connect("notify::value", lambda r, *_: self._set_cfg("rp_port", int(r.get_value())))
             g.add(port)
-            addr = Adw.EntryRow(title=f"Address players use (empty = this computer's LAN address, {lan_ip()})")
+            addr = Adw.EntryRow(title=f"Address players use (empty = this computer's LAN address, {d['lan_ip']})")
             addr.set_text(cfg.get("rp_address", ""))
             addr.set_show_apply_button(True)
             addr.connect("apply", lambda r: (self._set_cfg("rp_address", r.get_text().strip()), self.refresh()))
             g.add(addr)
-            p = pm.host_port()
+            p = d["host_port"]
             info = Adw.ActionRow(
-                title=f"Players download from http://{pm.host_address()}:{p}/…",
+                title=f"Players download from http://{d['host_address']}:{p}/…",
                 subtitle=f"Shared only while the server runs. For players outside your network, forward TCP "
                          f"port {p} on your router and set the address to your public IP or domain name. "
                          f"If the ufw firewall is enabled: sudo ufw allow {p}/tcp")
@@ -1540,7 +1527,6 @@ class PacksView(Gtk.Box):
 
     def _build_bedrock(self):
         """The Bedrock sections: behavior packs and resource packs in the active world."""
-        pm = self.ctrl.packs
         for kind, title, desc in (
                 (packs.BEHAVIOR, "Behavior packs",
                  "Bedrock's version of data packs. Kept in behavior_packs and listed in the world's "
@@ -1550,7 +1536,7 @@ class PacksView(Gtk.Box):
                  "Kept in resource_packs and listed in the world's world_resource_packs.json. The server "
                  "sends them to players when they join. Restart the server to apply changes.")):
             g = Adw.PreferencesGroup(title=title, description=desc)
-            items = pm.list_bedrock(kind)
+            items = self.data["behavior" if kind == packs.BEHAVIOR else "resource"]
             if not items:
                 g.add(self._empty_row(f"No {title.lower()} yet"))
             for it in items:
@@ -1580,32 +1566,33 @@ class PacksView(Gtk.Box):
         def changed(r, *_):
             """Save the switch's value to server.properties."""
             try:
-                c.props.save({key: "true" if r.get_active() else "false"})
-            except OSError as e:
+                snap = c.call_sync("server.props.save", {"changes": {key: "true" if r.get_active() else "false"}})
+            except client.ServiceError as e:
+                self.refresh()
                 return self.win.toast(f"Could not save: {e}")
-            c.info(f"Set {key}={'true' if r.get_active() else 'false'} in server.properties.")
+            c._props = client.RemoteProps(snap)
             self.win.settings.maybe_reload()
             self._applied_at_start()
         row.connect("notify::active", changed)
         return row
 
     # ---- actions -----------------------------------------------------------
+    # The changes themselves are made by the background service (the packs.* actions); these
+    # ask for them and say how they apply.
     def _set_cfg(self, key, val):
-        """Save one of the app's per-server settings."""
-        if self.ctrl:
-            self.ctrl.cfg[key] = val
-            self.win.cfg.save()
+        """Save one of the app's per-server settings (the service checks it)."""
+        self.win.set_cfg(self.ctrl, key, val)
 
-    def _ensure_port(self):
-        """Give the server a resource pack sharing port that no other server uses."""
-        cfg = self.ctrl.cfg
-        if cfg.get("rp_port"):
-            return
-        used = {s.get("rp_port") for s in self.win.cfg.servers}
-        port = packs.DEFAULT_HOST_PORT
-        while port in used:
-            port += 1
-        self._set_cfg("rp_port", port)
+    def _do(self, name, params):
+        """Run a pack action; on refusal show why. Returns its answer, or None. The tab is redrawn
+        either way."""
+        try:
+            return self.ctrl.call_sync(name, params)
+        except client.ServiceError as e:
+            self.win.toast(str(e))
+            return None
+        finally:
+            self.refresh()
 
     def _guard(self):
         """True if packs can be changed now; otherwise explain and redraw the tab."""
@@ -1624,29 +1611,23 @@ class PacksView(Gtk.Box):
         else:
             self.win.toast(f"{what}. It applies when the server starts.")
 
+    def _datapacks_toast(self, msg, how):
+        """Say how a data pack change applies (how: the service's answer)."""
+        if how == "reloaded":
+            self.win.toast(msg + ". Data packs reloaded.")
+        elif how == "later":
+            self.win.toast(msg + ". Run reload once the server is up.")
+        elif how == "start":
+            self.win.toast(msg + ". It applies when the server starts.")
+        else:
+            self.win.toast(msg + ".")
+
     def _toggle_datapack(self, item, on):
         """Turn a Java data pack on or off (by moving it in or out of the datapacks folder)."""
-        if not self._guard():
-            return
-        try:
-            self.ctrl.packs.set_datapack_enabled(item, on)
-        except OSError as e:
-            self.win.toast(f"Could not move the pack: {e}")
-            return self.refresh()
-        self._datapacks_changed(f"Data pack {item['name']} turned {'on' if on else 'off'}")
-
-    def _datapacks_changed(self, msg):
-        """Log a data pack change and apply it: /reload if the server runs, else at start."""
-        c = self.ctrl
-        c.info(msg + ".")
-        if c.state == State.RUNNING:
-            c.send("reload")
-            self.win.toast(msg + ". Data packs reloaded.")
-        elif c.is_active():
-            self.win.toast(msg + ". Run reload once the server is up.")
-        else:
-            self.win.toast(msg + ". It applies when the server starts.")
-        self.refresh()
+        if self._guard():
+            how = self._do("packs.datapack.set", {"name": item["name"], "on": on})
+            if how:
+                self._datapacks_toast(f"Data pack {item['name']} turned {'on' if on else 'off'}", how)
 
     def _remove(self, name, do):
         """Ask before removing a pack; do() removes it."""
@@ -1655,58 +1636,32 @@ class PacksView(Gtk.Box):
 
     def _remove_datapack(self, item):
         """Move a data pack to the trash and apply the change."""
-        try:
-            packs.remove_path(item["path"])
-        except OSError as e:
-            return self.win.toast(f"Could not remove the pack: {e}")
-        if item["enabled"]:
-            self._datapacks_changed(f"Data pack {item['name']} removed")
-        else:
-            self.ctrl.info(f"Data pack {item['name']} removed.")
-            self.refresh()
+        how = self._do("packs.datapack.remove", {"name": item["name"]})
+        if how:
+            self._datapacks_toast(f"Data pack {item['name']} removed", how)
 
     def _set_active_rp(self, name):
         """Choose the resource pack sent to Java players ("" = none)."""
         if not self.ctrl or (self.ctrl.cfg.get("rp_active") or "") == name:
             return
-        self._set_cfg("rp_active", name)
-        self.ctrl.info(f"Resource pack for players: {name or 'none'}.")
-        self._applied_at_start(f"Resource pack set to {name}" if name else "Resource pack turned off")
-        self.refresh()
+        if self._do("packs.rp.active", {"name": name}):
+            self._applied_at_start(f"Resource pack set to {name}" if name else "Resource pack turned off")
 
     def _remove_rp(self, item):
         """Move a Java resource pack to the trash (and stop sending it if it was chosen)."""
-        try:
-            packs.remove_path(item["path"])
-        except OSError as e:
-            return self.win.toast(f"Could not remove the pack: {e}")
-        if item["active"]:
-            self._set_cfg("rp_active", "")
-        self.ctrl.info(f"Resource pack {item['name']} removed.")
-        self.refresh()
-
-    def _bedrock_op(self, fn, msg):
-        """Run a change to the world's Bedrock pack lists, then report and redraw."""
-        try:
-            fn()
-        except (OSError, packs.PackError) as e:
-            self.win.toast(f"Could not update the world's pack list: {e}")
-        else:
-            self.ctrl.info(msg + ".")
-            self._applied_at_start(msg)
-        self.win.cfg.save()
-        self.refresh()
+        self._do("packs.rp.remove", {"name": item["name"]})
 
     def _toggle_bedrock(self, item, on):
         """Turn a Bedrock pack on or off in the active world."""
         if self._guard():
-            self._bedrock_op(lambda: self.ctrl.packs.set_bedrock_enabled(item["uuid"], on),
-                             f"{item['name']} turned {'on' if on else 'off'}")
+            msg = f"{item['name']} turned {'on' if on else 'off'}"
+            if self._do("packs.bedrock.set", {"uuid": item["uuid"], "on": on}):
+                self._applied_at_start(msg)
 
     def _remove_bedrock(self, item):
         """Remove a Bedrock pack from the world and move its files to the trash."""
-        if self._guard():
-            self._bedrock_op(lambda: self.ctrl.packs.remove_bedrock(item["uuid"]), f"{item['name']} removed")
+        if self._guard() and self._do("packs.bedrock.remove", {"uuid": item["uuid"]}):
+            self._applied_at_start(f"{item['name']} removed")
 
     # ---- adding packs --------------------------------------------------------
     def _choose(self, folders):
@@ -1741,9 +1696,9 @@ class PacksView(Gtk.Box):
     def import_paths(self, paths):
         """Add pack files or folders to the server, in the background.
 
-        packs.PackManager.import_paths works out what each one is (data pack, resource pack,
-        behavior pack, .mcaddon with several) and copies it into place. Bedrock packs are then
-        added to the world's pack lists on the GTK thread (commit_bedrock).
+        The service (packs.import) works out what each one is (data pack, resource pack, behavior
+        pack, .mcaddon with several), copies it into place and adds Bedrock packs to the world's
+        pack lists.
         """
         c = self.ctrl
         if not paths or not self._guard():
@@ -1752,21 +1707,13 @@ class PacksView(Gtk.Box):
         self._sync_buttons()
         self.win.toast("Adding packs…")
 
-        def done(res):
-            """Importing finished: register Bedrock packs, report what was added and any problems.
-            """
+        def done(ok, res):
+            """The service added what it could: say what, and any problems."""
             self._busy = False
-            added, problems, records = res
-            if records:
-                try:
-                    c.packs.commit_bedrock(records)
-                except (OSError, packs.PackError) as e:
-                    problems.append(f"The world's pack list could not be updated: {e}")
-            self.win.cfg.save()
-            for kind, name in added:
-                c.info(f"Added {packs.KIND_LABEL[kind]}: {name}")
-            for p in problems:
-                c.info(f"Pack problem: {p}")
+            if not ok:
+                self._sync_buttons()
+                return self.win.toast(f"Adding packs failed: {res}")
+            added, problems = res["added"], res["problems"]
             counts = {}
             for kind, _ in added:
                 counts[kind] = counts.get(kind, 0) + 1
@@ -1774,24 +1721,18 @@ class PacksView(Gtk.Box):
             msg = ("Added " + ", ".join(parts)) if parts else "No packs added"
             if problems:
                 msg += f" · {len(problems)} problem{'s' if len(problems) > 1 else ''} (see the Console)"
-            if c is self.ctrl:
-                if c.is_java and counts.get(packs.DATAPACK) and c.state == State.RUNNING:
-                    c.send("reload")
-                    msg += " · data packs reloaded"
-                elif records and c.is_active():
-                    msg += " · restart the server to apply"
-                elif counts.get(packs.RESOURCE) and c.is_java:
-                    msg += " · choose which resource pack to send below"
+            if res["reloaded"]:
+                msg += " · data packs reloaded"
+            elif res["bedrock"] and c.is_active():
+                msg += " · restart the server to apply"
+            elif counts.get(packs.RESOURCE) and c.is_java:
+                msg += " · choose which resource pack to send below"
             self.win.toast(msg)
-            self.load(self.ctrl, force=True)
-
-        def fail(e):
-            """Importing failed altogether: report it."""
-            self._busy = False
-            self._sync_buttons()
-            c.info(f"Adding packs failed: {e}")
-            self.win.toast(f"Adding packs failed: {e}")
-        core.run_async(lambda: c.packs.import_paths(paths), done, fail)
+            if c is self.ctrl:
+                self.load(self.ctrl, force=True)
+            else:
+                self._sync_buttons()
+        c.call("packs.import", {"paths": paths}, done)
 
 
 # --------------------------------------------------------------------------
@@ -2008,14 +1949,15 @@ class ResourcePanel(Gtk.ScrolledWindow):
         return val, s, sec
 
     def update(self, ctrl):
-        """Show a server's statistics (ctrl.stats, sampled by ServerController.sample_stats).
+        """Show a server's statistics (ctrl.stats, sampled by the service and sent to the window).
 
         When the server isn't running the values show "—" but the graphs keep their history.
         """
         if ctrl is None:
             return
         stats = list(ctrl.stats)
-        running = ctrl.proc is not None and ctrl.proc.poll() is None and stats and time.monotonic() - stats[-1][0] < core.STATS_INTERVAL * 3
+        # the samples' times are the service's time.monotonic(), the same clock as ours
+        running = ctrl.running and stats and time.monotonic() - stats[-1][0] < core.STATS_INTERVAL * 3
         last = stats[-1] if running else None
         window = [p for p in stats if time.monotonic() - p[0] <= core.STATS_SECONDS + core.STATS_INTERVAL]
 
@@ -2064,33 +2006,23 @@ class MainWindow(Adw.ApplicationWindow):
     menu. Below the header: the status card (state, name, players, uptime, Start/Restart/Stop).
     Banners appear for a missing Java and a running restart countdown.
 
-    There is one core.ServerController per server (self.ctrls) and one console text buffer each
-    (self.buffers), so servers keep running and logging when another is selected. self.ctrl is
-    the selected one. Controllers report through _on_ctrl_event. A one-second timer (_tick)
-    updates the uptime, world size, resource graphs and tray; a 250 ms timer drives the
-    scheduler.
+    The servers themselves run in the background service (service.py), which keeps them running
+    when the window is closed. The window connects to it (self.client) and has a mirror of each
+    server (client.RemoteController, in self.ctrls) and a console text buffer each
+    (self.buffers). self.ctrl is the selected one. The mirrors report through _on_ctrl_event.
+    A one-second timer (_tick) updates the uptime, world size, resource graphs and tray.
     """
-    def __init__(self, app):
-        """Load the app settings, create the controllers and build the window.
-
-        Message templates are created on first run; templates added in later app versions are
-        offered once ("templates_added" remembers which, so a deleted one stays deleted).
-        """
+    def __init__(self, app, conn):
+        """Build the window for the servers the service has. conn: the client.ServiceClient."""
         super().__init__(application=app, title=APP_NAME, default_width=1150, default_height=780)
-        self.cfg = core.AppConfig()
-        if "templates" not in self.cfg.data:
-            self.cfg.data["templates"] = schedule.default_templates()
-            self.cfg.data["templates_added"] = ["welcome-player"]
-            self.cfg.save()
-        elif "welcome-player" not in self.cfg.data.setdefault("templates_added", []):
-            # templates added in later versions: offer them once (deleting one keeps it gone)
-            self.cfg.data["templates"] += [t for t in schedule.default_templates() if t["id"] == "welcome-player"]
-            self.cfg.data["templates_added"].append("welcome-player")
-            self.cfg.save()
-        self.scheduler = schedule.Scheduler(lambda: self.cfg.data["templates"], self.cfg.save,
-                                            self._scheduled_restart)
-        self.ctrls = {}       # id -> ServerController
-        self.cmd_provider = completion.Provider(fallback_grammar())
+        self.client = conn
+        conn.on_event, conn.on_lost = self._on_service_event, self._on_service_lost
+        self.cfg = client.WindowConfig()
+        hello = conn.call_sync("hello")
+        self.cfg.data["templates"] = hello["templates"]
+        self.scheduler = client.RemoteScheduler()
+        self.ctrls = {}       # id -> client.RemoteController
+        self.cmd_provider = client.CommandProvider(fallback_grammar())
         self.buffers = {}     # id -> Gtk.TextBuffer
         self.ctrl = None
         self._scroll_pending = False
@@ -2098,8 +2030,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._settings_dirty = False
         self._size_busy = False   # a world size scan is running
         self._size_next = 0.0     # when to scan again
-        self._stats_next = 0.0    # when to sample CPU/memory again
+        self._stats_next = 0.0    # when to redraw the CPU/memory graphs
         self._panel_shown = None
+        self._sched_seen = {}     # server id -> its schedule settings as last drawn (see _cfg_changed)
 
         self.toasts = Adw.ToastOverlay()
         tv = Adw.ToolbarView()
@@ -2200,12 +2133,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.set_content(self.toasts)
         self.connect("close-request", self._on_close_request)
 
-        for s in self.cfg.servers:
-            self._make_ctrl(s)
+        for snap in hello["servers"]:
+            self._make_ctrl(snap)
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
-        # The scheduler needs a finer tick for the 10-second chat countdown.
-        GLib.timeout_add(250, self._schedule_tick)
+        if conn.outdated:
+            GLib.timeout_add_seconds(1, lambda: (self.toast(
+                "The servers are running on the app's previous version. The update applies once they "
+                "are stopped and the app is closed."), False)[1])
         self.connect("map", lambda *_: self._apply_minimize_button())
         self.connect("realize", self._watch_minimized)
         Gtk.Settings.get_default().connect(
@@ -2338,10 +2273,11 @@ class MainWindow(Adw.ApplicationWindow):
         return page
 
     # ---- server list -----------------------------------------------------
-    def _make_ctrl(self, cfg):
-        """Create the controller and console buffer (with its colour tags) for a server's settings.
-        """
-        c = core.ServerController(cfg, self.cfg.save)
+    def _make_ctrl(self, snap):
+        """Create the mirror and console buffer (with its colour tags) for a server, from what the
+        service sent about it (its settings, status, console so far…)."""
+        c = client.RemoteController(self.client, snap)
+        cfg = c.cfg
         buf = Gtk.TextBuffer()
         # Console colours: warnings, errors, commands typed in the app, and the app's own messages.
         buf.create_tag("warn", foreground="#e5a50a")
@@ -2349,7 +2285,13 @@ class MainWindow(Adw.ApplicationWindow):
         buf.create_tag("cmd", foreground="#3584e4", weight=700)
         buf.create_tag("sys", foreground="#9141ac", style=2)
         buf.create_mark("end", buf.get_end_iter(), False)
+        for text, tag in c.log_lines:
+            if tag:
+                buf.insert_with_tags_by_name(buf.get_end_iter(), text + "\n", tag)
+            else:
+                buf.insert(buf.get_end_iter(), text + "\n")
         self.ctrls[cfg["id"]] = c
+        self.cfg.servers.append(cfg)
         self.buffers[cfg["id"]] = buf
         c.connect(self._on_ctrl_event)
         return c
@@ -2392,6 +2334,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.settings.load(self.ctrl, force=True)
         self.packs_view.load(self.ctrl, force=True)
         self.schedule_view.load(self.ctrl)
+        self._sched_seen[sid] = self._sched_fingerprint(self.ctrl)
         self.refresh_status()
         self.refresh_players()
         self.refresh_java_banner()
@@ -2400,14 +2343,42 @@ class MainWindow(Adw.ApplicationWindow):
         self.refresh_world_size()
         self.refresh_resources()
 
-    def add_server(self, cfg):
-        """Add a newly set-up server to the settings and select it."""
-        self.cfg.servers.append(cfg)
-        self.cfg.save()
-        c = self._make_ctrl(cfg)
-        self._reload_server_list(select=cfg["id"])
-        c.info(f"Server '{cfg['name']}' added in {cfg['dir']}. Press Start to run it.")
-        self.toast(f"“{cfg['name']}” is ready.")
+    def server_added(self, sid):
+        """A server this window set up is ready: select it."""
+        c = self.ctrls.get(sid)
+        if c:
+            self._reload_server_list(select=sid)
+            self.toast(f"“{c.cfg['name']}” is ready.")
+
+    def _forget_server(self, sid):
+        """A server was removed from the list (here or elsewhere): drop its mirror."""
+        self.ctrls.pop(sid, None)
+        self.buffers.pop(sid, None)
+        self.cfg.servers[:] = [s for s in self.cfg.servers if s["id"] != sid]
+        keep = self.ctrl.id if self.ctrl and self.ctrl.id in self.ctrls else None
+        self._reload_server_list(select=keep)
+
+    def set_cfg(self, ctrl, key, val):
+        """Change one of the app's options for a server through the service. True if it took it;
+        otherwise the reason is shown and the window goes back to the saved value."""
+        if not ctrl:
+            return False
+        try:
+            ctrl.call_sync("server.cfg.set", {"key": key, "value": val})
+            ctrl.cfg[key] = val       # the service's own copy arrives shortly too
+            return True
+        except client.ServiceError as e:
+            self.toast(f"Not saved: {e}")
+            self.resync(ctrl)
+            return False
+
+    def resync(self, ctrl):
+        """Fetch a server's settings from the service again (after a change was refused)."""
+        try:
+            snap = ctrl.call_sync("server.snapshot")
+        except client.ServiceError:
+            return
+        client.merge(ctrl.cfg, snap["cfg"])
 
     def remove_server(self):
         """Remove the selected server from the app after asking (its files are kept)."""
@@ -2418,12 +2389,11 @@ class MainWindow(Adw.ApplicationWindow):
             return self.toast("Stop the server first.")
 
         def do():
-            """The user agreed: forget the server."""
-            self.cfg.servers[:] = [s for s in self.cfg.servers if s["id"] != c.cfg["id"]]
-            self.cfg.save()
-            self.ctrls.pop(c.cfg["id"], None)
-            self.buffers.pop(c.cfg["id"], None)
-            self._reload_server_list()
+            """The user agreed: forget the server (the service tells every window)."""
+            try:
+                c.call_sync("server.remove")
+            except client.ServiceError as e:
+                return self.toast(str(e))
             self.toast("Server removed from the list. Its files were kept.")
         confirm(self, f"Remove “{c.cfg['name']}”?",
                 f"The server is removed from this app only. Its files and worlds stay in\n{c.directory}",
@@ -2432,7 +2402,7 @@ class MainWindow(Adw.ApplicationWindow):
     def kill_server(self):
         """Force kill the selected server's process after asking."""
         c = self.ctrl
-        if c and c.proc:
+        if c and c.running:
             confirm(self, "Force kill the server?",
                     "The server process is terminated immediately. Unsaved world changes may be lost. "
                     "Use this only if the server is not responding to Stop.",
@@ -2460,8 +2430,11 @@ class MainWindow(Adw.ApplicationWindow):
         matter for the selected one.
         """
         sid = ctrl.cfg["id"]
-        if what == "joined":
-            self.scheduler.on_join(ctrl, data)
+        if what in ("info", "completion"):
+            self.cmd_provider.forget(sid)    # a new version, or the server's own list is ready
+        if what == "cfg" and "name" in data:
+            keep = self.ctrl.id if self.ctrl else None
+            self._reload_server_list(select=keep)
             return
         if what == "log":
             buf = self.buffers.get(sid)
@@ -2495,6 +2468,88 @@ class MainWindow(Adw.ApplicationWindow):
             self.settings.load(ctrl, force=True)
             self.packs_view.refresh()
             self.refresh_java_banner()
+        elif what == "props":
+            self.refresh_status()
+            self.refresh_players()
+            self.settings.maybe_reload()
+        elif what == "cfg":
+            self._cfg_changed(ctrl, data)
+
+    def _cfg_changed(self, ctrl, keys):
+        """Someone else (another window, the portal, the scheduler) changed this server's settings:
+        redraw what shows them, without dropping edits being made."""
+        sched_keys = {"schedule", "backup_keep", "backup_dir"}
+        if keys & sched_keys:
+            fp = self._sched_fingerprint(ctrl)
+            if fp != self._sched_seen.get(ctrl.id):
+                self._sched_seen[ctrl.id] = fp
+                self.schedule_view.rebuild()
+        if keys & {"version", "mem_max", "mem_min", "auto_restart", "java_path"} and not self.settings.has_changes():
+            self.settings.load(ctrl, force=True)
+        if keys & {"rp_mode", "rp_port", "rp_address", "rp_url", "rp_active", "bedrock_packs"}:
+            self.packs_view.refresh()
+        self.refresh_status()
+
+    def _sched_fingerprint(self, ctrl):
+        """The schedule settings without the times messages were last sent (which change as they
+        are sent and needn't redraw the tab)."""
+        import json
+        plan = json.loads(json.dumps(schedule.plan(ctrl.cfg)))
+        for m in plan.get("messages", []):
+            m.pop("last", None)
+        plan.pop("seen", None)
+        return json.dumps([plan, ctrl.cfg.get("backup_keep"), ctrl.cfg.get("backup_dir")], sort_keys=True)
+
+    # ---- the service ------------------------------------------------------
+    def _on_service_event(self, ev):
+        """An event from the background service: hand it to the server's mirror (or deal with it)."""
+        kind = ev.get("ev")
+        c = self.ctrls.get(ev.get("id"))
+        if kind == "server" and c:
+            c.on_event(ev)
+        elif kind == "cfg" and c:
+            c.on_cfg(ev["cfg"], ev.get("by") == self.client.session)
+        elif kind == "stats" and c:
+            c.on_stats(ev["sample"])
+        elif kind == "tick":
+            for sid, sched in ev["sched"].items():
+                if sid in self.ctrls:
+                    self.ctrls[sid].on_sched(sched)
+        elif kind == "templates":
+            client.merge_list(self.cfg.data["templates"], ev["templates"])
+            if ev.get("by") != self.client.session:
+                self.schedule_view.rebuild()
+        elif kind == "servers":
+            if "added" in ev and ev["added"]["cfg"]["id"] not in self.ctrls:
+                self._make_ctrl(ev["added"])
+                keep = self.ctrl.id if self.ctrl else ev["added"]["cfg"]["id"]
+                self._reload_server_list(select=keep)
+            elif "removed" in ev:
+                self._forget_server(ev["removed"])
+        elif kind == "notice":
+            self.toast(ev["text"])
+
+    def _on_service_lost(self):
+        """The connection to the service broke (it crashed or was stopped): offer to reconnect,
+        which opens the window again with what the service has then."""
+        if self._quitting:
+            return self.close()
+        d = Adw.AlertDialog.new("Lost the connection to the background service",
+                                "The servers run in a background service, and the window can no longer reach "
+                                "it. Reconnecting starts it again if needed.")
+        d.add_response("quit", "Quit")
+        d.add_response("ok", "Reconnect")
+        d.set_default_response("ok")
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+
+        def answer(_d, r):
+            """Reconnect (by starting the app again) or quit."""
+            if r == "ok":
+                os.execv(sys.executable, [sys.executable] + sys.argv)
+            self._quitting = True
+            self.close()
+        d.connect("response", answer)
+        d.present(self)
 
     def _scroll_end(self):
         """Scroll the console to the newest line (if auto-scroll is on), once per idle."""
@@ -2519,9 +2574,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.packs_view.refresh()  # level-name or the folders may have changed
 
     def _tick(self):
-        """Runs every second: uptime, world size, CPU/memory samples, banners, Schedule tab, tray.
+        """Runs every second: uptime, world size, CPU/memory graphs, banners, Schedule tab, tray.
 
-        CPU and memory are sampled for every server, so switching servers shows a full graph.
+        The service samples CPU and memory for every server, so switching servers shows a full
+        graph.
         """
         c = self.ctrl
         if c and c.started_at and c.state != State.STOPPED:
@@ -2532,8 +2588,6 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_world_size()
         if time.monotonic() >= self._stats_next:
             self._stats_next = time.monotonic() + core.STATS_INTERVAL
-            for ctrl in self.ctrls.values():   # every server keeps its own history
-                ctrl.sample_stats()
             self.refresh_resources()
         self._update_panel_visibility()
         self._update_restart_banner()
@@ -2542,12 +2596,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._update_tray()
         return True
 
-    # ---- schedules -----------------------------------------------------------
-    def _schedule_tick(self):
-        """Runs every 250 ms: let the scheduler send messages and run restart countdowns."""
-        self.scheduler.tick(list(self.ctrls.values()))
-        return True
-
+    # ---- schedules (run by the service) -----------------------------------------
     def _update_restart_banner(self):
         """Show the time left while a restart countdown runs for the selected server."""
         left = self.scheduler.countdown_left(self.ctrl) if self.ctrl else None
@@ -2565,29 +2614,6 @@ class MainWindow(Adw.ApplicationWindow):
             self.restart_banner.set_revealed(False)
             self.toast("Restart cancelled. Players were told.")
 
-    def _scheduled_restart(self, ctrl):
-        """A restart countdown has run out: stop, back up if wanted, start again."""
-        b = schedule.plan(ctrl.cfg)["backup"]
-        world, conf = b.get("world"), b.get("config")
-        ctrl.info("Restarting now, as scheduled.")
-        if not (world or conf):
-            ctrl.restart()
-            return
-
-        def between(start):
-            """Called by ctrl.restart after the server stopped: back up, then start()."""
-            def done(ok, res):
-                """The backup finished (or failed): start the server either way."""
-                if not ok:
-                    ctrl.info("The backup didn't work, so the server is starting again without a new backup.")
-                    self.toast(f"{ctrl.cfg['name']}: backup failed ({res}). The server started anyway.")
-                start()
-            if not ctrl.run_busy("Backing up before starting again",
-                                 lambda progress: schedule.make_backup(ctrl, world, conf, True, progress),
-                                 done):
-                start()
-        ctrl.restart(between=between)
-
     def open_restore(self):
         """Open the "Restore a Backup" dialog for the selected server."""
         if not self.ctrl:
@@ -2600,7 +2626,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.toast(f"{name}: backup restored." if ok else f"{name}: restore failed: {res}")
         if ctrl is self.ctrl:
             self._size_next = 0          # measure the restored world now
-            self.settings.load(ctrl, force=True)
+            if not self.settings.has_changes():
+                self.settings.load(ctrl, force=True)
             self.packs_view.refresh()
 
     def open_folder(self, path):
@@ -2646,21 +2673,18 @@ class MainWindow(Adw.ApplicationWindow):
         if not c or self._size_busy:
             return
         self._size_busy = True
-        world = c.world_dir()
 
-        def scan():
-            """In the background: (does the world exist, its size in bytes)."""
-            return os.path.isdir(world), core.folder_size(world)
-
-        def done(res):
-            """Show the size (unless the user switched servers meanwhile)."""
+        def done(ok, res):
+            """Show the size the service measured (unless the user switched servers meanwhile)."""
             self._size_busy = False
+            if not ok:
+                self._size_next = time.time() + 30
+                return
             self._size_next = time.time() + (5 if c.is_active() else 30)
             if c is not self.ctrl:
                 self._size_next = 0  # the user switched servers meanwhile: measure the new one now
                 return
-            exists, size = res
-            name = os.path.basename(world)
+            exists, size, world, name = res["exists"], res["size"], res["path"], res["name"]
             if exists:
                 self.size_lbl.set_text(core.fmt_bytes(size))
                 self.size_sub.set_text(f"“{name}”, the active world")
@@ -2669,12 +2693,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self.size_lbl.set_text("—")
                 self.size_sub.set_text(f"“{name}” hasn't been created yet. It appears after the first start.")
                 self.size_box.set_tooltip_text(world)
-
-        def fail(_e):
-            """Measuring failed: try again later."""
-            self._size_busy = False
-            self._size_next = time.time() + 30
-        core.run_async(scan, done, fail)
+        c.call("server.world_size", on_done=done)
 
     # ---- refreshers ------------------------------------------------------
     def refresh_status(self):
@@ -2707,7 +2726,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.start_btn.set_sensitive(st == State.STOPPED)
         self.stop_btn.set_sensitive(st in (State.STARTING, State.RUNNING, State.RESTARTING))
         self.restart_btn.set_sensitive(st in (State.RUNNING, State.STARTING))
-        self.cmdbar.send_btn.set_sensitive(c.proc is not None)
+        self.cmdbar.send_btn.set_sensitive(c.running)
 
     def refresh_players(self):
         """Rebuild the Players tab: a row per online player and the connection help."""
@@ -2719,7 +2738,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         self.players_group.set_title(f"Online players ({len(c.players)} of {c.max_players or '?'})")
         if not c.players:
-            r = Adw.ActionRow(title="No one is online" if c.proc else "The server is not running")
+            r = Adw.ActionRow(title="No one is online" if c.running else "The server is not running")
             r.add_css_class("dim-label")
             self.players_group.add(r)
             self._player_rows.append(r)
@@ -2753,28 +2772,26 @@ class MainWindow(Adw.ApplicationWindow):
             f"For players outside your network, forward {proto} port {c.port()} on your router. "
             f"If the ufw firewall is enabled: sudo ufw allow {c.port()}/{proto.lower()}")
 
-    def refresh_java_banner(self):
-        """Show the "Install Java" banner if a Java server needs a newer Java."""
+    def refresh_java_banner(self, recheck=False):
+        """Show the "Install Java" banner if a Java server needs a newer Java (the service looks
+        for it; recheck=True makes it look again rather than use what it found before)."""
         c = self.ctrl
         if not c or not c.is_java:
             self.banner.set_revealed(False)
             return
-        req = c.required_java()
 
-        def check():
-            """In the background: find Java, (path, major version)."""
-            return c.java()
-
-        def done(res):
+        def done(ok, res):
             """Show or hide the banner for the Java found."""
-            exe, major = res
+            if not ok or c is not self.ctrl:
+                return
+            exe, major, req = res["exe"], res["major"], res["required"]
             if exe and major and major >= req:
                 self.banner.set_revealed(False)
             else:
                 found = f" (found Java {major})" if major else ""
                 self.banner.set_title(f"This server needs Java {req} or newer, which is not installed{found}.")
                 self.banner.set_revealed(True)
-        core.run_async(check, done)
+        c.call("server.java", {"recheck": recheck}, done)
 
     def set_settings_dirty(self, dirty):
         """The Settings tab reports whether it has unsaved edits."""
@@ -2805,16 +2822,15 @@ class MainWindow(Adw.ApplicationWindow):
             return p.wait()
 
         def done(code):
-            """apt finished: report and check Java again."""
+            """apt finished: report and have the service look for Java again."""
             self.banner.set_button_label("Install Java…")
-            core.clear_java_cache()
             if code == 0:
                 c.info(f"{pkg} installed.")
                 self.toast("Java installed.")
             else:
                 c.info(f"Java installation failed or was cancelled (exit code {code}). "
                        f"You can install it manually: sudo apt install {pkg}")
-            self.refresh_java_banner()
+            self.refresh_java_banner(recheck=True)
 
         def fail(e):
             """The installer couldn't be run: tell the user the command."""
@@ -2835,8 +2851,8 @@ class MainWindow(Adw.ApplicationWindow):
                 " — make a backup first.")
         self.stack.set_visible_child_name("console")
         confirm(self, "Update server software?", body, "Update",
-                lambda: c.run_busy("Updating server", c.update_software,
-                                   lambda ok, r: self.toast(str(r) if ok else f"Update failed: {r}")))
+                lambda: c.call("server.update",
+                               on_done=lambda ok, r: self.toast(str(r) if ok else f"Update failed: {r}")))
 
     def backup_world(self):
         """Back up the stopped server's world and settings now (Settings tab button)."""
@@ -2846,9 +2862,8 @@ class MainWindow(Adw.ApplicationWindow):
         if c.state != State.STOPPED:
             return self.toast("Stop the server before backing up, so the world is fully saved.")
         self.stack.set_visible_child_name("console")
-        c.run_busy("Backing up world and settings",
-                   lambda progress: schedule.make_backup(c, True, True, auto=False, progress=progress),
-                   lambda ok, r: self.toast("Backup saved and checked." if ok else f"Backup failed: {r}"))
+        c.call("backups.create", {"world": True, "config": True},
+               lambda ok, r: self.toast("Backup saved and checked." if ok else f"Backup failed: {r}"))
 
     def about(self):
         """Show the About dialog."""
@@ -3012,33 +3027,56 @@ class MainWindow(Adw.ApplicationWindow):
             self.close()
 
     def _blocks_quit(self):
-        """Return True (and explain) if the app shouldn't close right now."""
-        running = [c for c in self.ctrls.values() if c.proc is not None]
-        busy = [c for c in self.ctrls.values() if c.state == State.BUSY]
-        if busy:
-            self.toast("Please wait for the current download/backup to finish.")
-            return True
+        """Return True (and ask) if the window shouldn't just close now.
+
+        The servers run in the background service, so with servers running (or a download or
+        backup going) the user chooses: keep them running in the background, or stop them safely
+        and quit. With nothing running, the service is told it can quit too.
+        """
+        running = [c for c in self.ctrls.values() if c.running or c.state == State.BUSY]
         if not running:
+            try:
+                self.client.call_sync("service.stop", timeout=3)
+            except client.ServiceError:
+                pass
+            self._quitting = True
             return False
         names = ", ".join(c.cfg["name"] for c in running)
-        confirm(self, "Stop servers and quit?",
-                f"These servers are running: {names}.\nThey will be stopped safely (worlds are saved) "
-                "before the app closes.",
-                "Stop & Quit", lambda: self._stop_all_and_quit(running), destructive=True)
+        d = Adw.AlertDialog.new("Keep the servers running?",
+                                f"These servers are running or busy: {names}.\n\nThey can keep running in the "
+                                "background (open the app again to manage them), or be stopped safely (worlds "
+                                "are saved) before the app closes.")
+        d.add_response("cancel", "Cancel")
+        d.add_response("stop", "Stop Servers & Quit")
+        d.add_response("keep", "Keep Running")
+        d.set_response_appearance("stop", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_response_appearance("keep", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("keep")
+        d.set_close_response("cancel")
+
+        def answer(_d, r):
+            """Act on the choice."""
+            if r == "keep":
+                self._quitting = True
+                self.client.close()
+                self.close()
+            elif r == "stop":
+                self._stop_all_and_quit(running)
+        d.connect("response", answer)
+        d.present(self)
         return True
 
     def _stop_all_and_quit(self, running):
-        """Stop the running servers safely and close the window when they have all exited."""
+        """Have the service stop every server safely (and then quit), and close the window when
+        they have all exited."""
         self._quitting = True
-        for c in running:
-            c._restart_pending = False
-            c.stop()
+        self.client.call("service.stop", {"stop_servers": True})
         self.toast("Stopping servers…")
         self.set_sensitive(False)
 
         def check():
             """Polled every 300 ms: close once every server has exited."""
-            if all(c.proc is None for c in running):
+            if all(not c.running and c.state != State.BUSY for c in running):
                 self.close()
                 return False
             return True
@@ -3062,9 +3100,21 @@ class App(Adw.Application):
         self.set_accels_for_action("win.help", ["F1"])
 
     def do_activate(self):
-        """Create the window the first time, and bring it to the front."""
+        """Create the window the first time (connecting to the background service, which is
+        started if it isn't running), and bring it to the front."""
         if not self.win:
-            self.win = MainWindow(self)
+            try:
+                conn = client.ServiceClient(on_event=lambda ev: None)
+                self.win = MainWindow(self, conn)
+            except client.ServiceError as e:
+                self.win = Adw.ApplicationWindow(application=self, title=APP_NAME, default_width=560,
+                                                 default_height=360)
+                tv = Adw.ToolbarView()
+                tv.add_top_bar(Adw.HeaderBar())
+                tv.set_content(Adw.StatusPage(icon_name="dialog-error-symbolic",
+                                              title="Couldn't start the background service",
+                                              description=str(e)))
+                self.win.set_content(tv)
         self.win.present()
 
 

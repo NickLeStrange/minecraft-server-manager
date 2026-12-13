@@ -8,14 +8,13 @@ Choosing a backup opens page 2: the backup is read back in full first (schedule.
 so a damaged one is found before anything changes. Then the user picks what to restore (world,
 settings), whether to back up the current server first (on by default), and sees how much disk
 space it needs. A last confirmation says plainly what will be replaced and whether it can be
-undone. The restore itself (schedule.restore_backup) runs like the other long jobs, with its
-progress in the status card and console. A running server is stopped first and started again
-afterwards.
+undone. The restore itself (schedule.restore_backup) runs in the background service like the
+other long jobs, with its progress in the status card and console. A running server is stopped
+first and started again afterwards. The checking, listing and deleting are done by the service
+too (the backups.* actions in actions.py), which only accepts the names of this server's backups.
 """
 
 import os
-import shutil
-import time
 from datetime import datetime
 
 import gi
@@ -24,6 +23,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+import client  # noqa: E402
 import core  # noqa: E402
 import schedule as S  # noqa: E402
 from core import State  # noqa: E402
@@ -72,26 +72,6 @@ def _ask(parent, heading, body, ok_label, on_ok, destructive=False):
     d.present(parent)
 
 
-def _free(path):
-    """Free bytes on the drive holding path (or its nearest existing parent folder)."""
-    while path and not os.path.exists(path):
-        path = os.path.dirname(path)
-    try:
-        return shutil.disk_usage(path or "/").free
-    except OSError:
-        return 0
-
-
-def _device(path):
-    """The drive (st_dev) of path or its nearest existing parent folder."""
-    while path and not os.path.exists(path):
-        path = os.path.dirname(path)
-    try:
-        return os.stat(path or "/").st_dev
-    except OSError:
-        return None
-
-
 class RestoreDialog(Adw.Dialog):
     """The dialog: a list of backups, and a page to check and restore one."""
 
@@ -128,8 +108,13 @@ class RestoreDialog(Adw.Dialog):
             g.add(row)
             page.add(g)
 
-        backups = S.list_backups(ctrl.cfg)
-        folder = S.backup_dir(ctrl.cfg)
+        try:
+            listing = ctrl.call_sync("backups.list")
+        except client.ServiceError as e:
+            listing = {"backups": [], "folder": S.backup_dir(ctrl.cfg), "free": 0}
+            self.win.toast(f"Could not list the backups: {e}")
+        backups = [client.parse_when(b) for b in listing["backups"]]
+        folder, free = listing["folder"], listing["free"]
         if ctrl.is_active():
             note = Adw.PreferencesGroup()
             r = Adw.ActionRow(title="This server is running",
@@ -142,7 +127,7 @@ class RestoreDialog(Adw.Dialog):
         g = Adw.PreferencesGroup(title=f"Backups of “{ctrl.cfg['name']}”")
         g.set_description(
             f"Newest first. {S.plural(len(backups), 'backup')} using "
-            f"{core.fmt_bytes(sum(b['size'] for b in backups))}; {core.fmt_bytes(_free(folder))} free on that drive."
+            f"{core.fmt_bytes(sum(b['size'] for b in backups))}; {core.fmt_bytes(free)} free on that drive."
             if backups else None)
         ob = Gtk.Button(icon_name="folder-open-symbolic", tooltip_text="Open the backup folder",
                         valign=Gtk.Align.CENTER)
@@ -205,10 +190,9 @@ class RestoreDialog(Adw.Dialog):
         def go():
             """The user agreed: delete it and refresh the list."""
             try:
-                S.delete_backup(b["path"])
-            except OSError as e:
-                return self.win.toast(f"Could not delete the backup: {e}")
-            self.ctrl.info(f"Deleted the backup {b['file']}.")
+                self.ctrl.call_sync("backups.delete", {"file": b["file"]})
+            except client.ServiceError as e:
+                return self.win.toast(str(e))
             self.win.toast(f"Backup deleted. {core.fmt_bytes(b['size'])} freed.")
             self.rebuild()
         _ask(self, "Delete this backup?",
@@ -240,36 +224,23 @@ class RestoreDialog(Adw.Dialog):
         self.stack.add_named(checking, "checking")
         self.nav.push(Adw.NavigationPage(title=when_text(b["when"]), tag="restore", child=tv))
 
-        last = [0.0]
-
-        def progress(done, total):
-            """Called from the checking thread: show how far it is, a few times a second."""
-            now = time.monotonic()
-            if now - last[0] > 0.2:
-                last[0] = now
-                core.ui(lambda: token == self._token and self.check_bar.set_fraction(done / max(total, 1)))
-
-        def check():
-            """In the background: check the backup, and measure the current world for the space sums."""
-            scan = S.inspect_backup(b["path"], ctrl.cfg["type"], progress)
-            wd = ctrl.world_dir()
-            scan["current_world_bytes"] = core.folder_size(wd) if os.path.isdir(wd) else 0
-            return scan
-
-        def done(scan):
-            """The backup is fine: show the choices."""
+        def progress(done, total, _text=""):
+            """The service reports how far the check is."""
             if token == self._token:
-                self._show_choices(ctrl, b, scan)
+                self.check_bar.set_fraction(done / max(total, 1))
 
-        def fail(e):
-            """The backup can't be used: say why."""
+        def finished(ok, res):
+            """The service checked the backup (and measured the current world for the space sums)."""
             if token != self._token:
                 return
+            if ok:
+                return self._show_choices(ctrl, b, res)
+            e = res
             err = Adw.StatusPage(icon_name="dialog-error-symbolic", title="This backup can't be restored",
                                  description=f"{e}\n\nThe server hasn't been changed.")
             self.stack.add_named(err, "error")
             self.stack.set_visible_child_name("error")
-        core.run_async(check, done, fail)
+        ctrl.call("backups.inspect", {"file": b["file"]}, finished, progress)
 
     def _show_choices(self, ctrl, b, scan):
         """The checked backup's page: what to restore, the safety copy, disk space, Restore."""
@@ -349,15 +320,15 @@ class RestoreDialog(Adw.Dialog):
         unpack = (scan["world_bytes"] if world else 0) + (scan["settings_bytes"] if settings else 0)
         copy = (scan["current_world_bytes"] if world else 0) + (64 * 1024 if settings else 0)
         copy = copy if self.safety_row.get_active() else 0
-        root, bdir = ctrl.directory, S.backup_dir(ctrl.cfg)
-        free_root = _free(root)
-        if _device(root) == _device(bdir):
+        sp = scan["space"]
+        free_root = sp["free_root"]
+        if sp["same_device"]:
             ok = free_root >= unpack + copy + MARGIN
             text = (f"Up to {core.fmt_bytes(unpack + copy)}: {core.fmt_bytes(unpack)} to unpack the backup and up "
                     f"to {core.fmt_bytes(copy)} for the copy of the current server" if copy else
                     f"{core.fmt_bytes(unpack)} to unpack the backup") + f". {core.fmt_bytes(free_root)} is free."
         else:
-            free_b = _free(bdir)
+            free_b = sp["free_backup"]
             ok = free_root >= unpack + MARGIN and (not copy or free_b >= copy + MARGIN)
             text = (f"{core.fmt_bytes(unpack)} to unpack the backup ({core.fmt_bytes(free_root)} free there)"
                     + (f", and up to {core.fmt_bytes(copy)} for the copy of the current server on the backup "
@@ -422,29 +393,9 @@ class RestoreDialog(Adw.Dialog):
             return self.win.toast("Wait for the current task to finish.")
         if ctrl.state not in (State.STOPPED, State.RUNNING):
             return self.win.toast("Wait until the server has finished starting or stopping.")
-        label = "Restoring backup"
-
-        def job(progress):
-            """In the background: the restore itself."""
-            return S.restore_backup(ctrl, b["path"], scan, world, settings, safety, progress,
-                                    say=lambda text: core.ui(ctrl.info, text))
-
-        def finished(ok, res, start=None):
-            """Report the result, refresh the window, and start the server again if it was running."""
-            self.win.restored(ctrl, ok, res)
-            if start:
-                start()
-
+        # The service does it all: tells the players, stops a running server, restores and starts
+        # it again. The window hears how it went.
         self.win.stack.set_visible_child_name("console")
-        if ctrl.state == State.STOPPED:
-            ctrl.run_busy(label, job, finished)
-        else:
-            self.win.scheduler.cancel(ctrl, tell_players=False)
-            ctrl.send("say The server is restarting to restore a backup. Back in a moment!")
-
-            def between(start):
-                """Called once the server has stopped: restore, then start it again."""
-                if not ctrl.run_busy(label, job, lambda ok, res: finished(ok, res, start)):
-                    start()
-            ctrl.restart(between=between)
+        ctrl.call("backups.restore", {"file": b["file"], "world": world, "settings": settings, "safety": safety},
+                  lambda ok, res: self.win.restored(ctrl, ok, res))
         self.force_close()
