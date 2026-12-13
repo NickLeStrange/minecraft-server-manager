@@ -1,0 +1,90 @@
+name: Bug report
+description: Something in the app, the web portal or the guide doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this! Please check the [existing issues](https://github.com/NickLeStrange/minecraft-server-manager/issues) and the [troubleshooting page](https://github.com/NickLeStrange/minecraft-server-manager/wiki/Troubleshooting) first.
+
+        **Security problem?** Don't report it here: follow the [security policy](https://github.com/NickLeStrange/minecraft-server-manager/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you see? Include any error message, word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be made to happen again?
+      description: The steps, one per line, starting from opening the app or the portal.
+      placeholder: |
+        1. Open the Packs tab
+        2. Click Add Files…
+        3. Choose a .mcaddon file
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - The desktop app
+        - The web portal
+        - The user guide or wiki
+        - Installing or updating
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Which edition's servers?
+      options:
+        - Java Edition
+        - Bedrock Edition
+        - Both
+        - It isn't about a server
+    validations:
+      required: true
+  - type: input
+    id: mc-version
+    attributes:
+      label: Minecraft server version
+      placeholder: "the version shown for the server in the app, for example 1.21.11"
+  - type: textarea
+    id: details
+    attributes:
+      label: The app's details
+      description: In the app, open ☰ → About → Troubleshooting → Debugging Information, copy it, and paste it here. It says which version you have and how the app runs.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux system and desktop
+      placeholder: "for example Ubuntu 24.04 with GNOME, or Fedora 43 with KDE Plasma"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console or log lines
+      description: Red lines from the Console tab, or the service's log, if there are any. They're formatted automatically.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before sending
+      options:
+        - label: I've removed passwords, authenticator keys and anything else private from what I pasted.
+          required: true
+        - label: I've looked for an existing issue about this.
+          required: true

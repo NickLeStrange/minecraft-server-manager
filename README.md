@@ -13,7 +13,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 [![License: AGPL v3 or later](https://img.shields.io/badge/License-AGPL_v3+-a42e2b)](LICENSE)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -104,6 +104,9 @@ are run.
 **Be kind.** Everyone taking part, in issues, pull requests and discussions, follows the
 [code of conduct](CODE_OF_CONDUCT.md) (the Contributor Covenant). It also says how to report
 behaviour that breaks it.
+
+**Want to help?** Bug reports, ideas and pull requests are welcome: the
+[contributing guide](CONTRIBUTING.md) explains how.
 
 ## Get it running
 
@@ -345,7 +348,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct is filled in and linked. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -385,7 +388,7 @@ Minecraft Server Manager is free software, licensed under the
 - It comes with **no warranty**.
 
 No license can make people send their changes back here, but the AGPL makes sure the changes
-stay free and visible to everyone who gets or uses them. Pull requests are welcome; by sending
+stay free and visible to everyone who gets or uses them. Pull requests are welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)); by sending
 one you agree that your contribution is licensed under the same terms.
 
 The license is shown in the About dialog (Legal), on the portal at `/license` (linked at the bottom

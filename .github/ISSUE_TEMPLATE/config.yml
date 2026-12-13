@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or help with setting up
+    url: https://github.com/NickLeStrange/minecraft-server-manager/discussions/categories/q-a
+    about: Ask in the discussions, where others can help and find the answer later.
+  - name: User guide
+    url: https://github.com/NickLeStrange/minecraft-server-manager/wiki
+    about: How to set up servers, invite friends, add packs and use the web portal.
+  - name: Report a security problem
+    url: https://github.com/NickLeStrange/minecraft-server-manager/security/policy
+    about: Please report security problems privately, never in a public issue.

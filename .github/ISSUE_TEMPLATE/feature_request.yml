@@ -1,0 +1,46 @@
+name: Feature request
+description: An idea for something the app, the portal or the guide could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! For something you'd like to talk through first, a [discussion](https://github.com/NickLeStrange/minecraft-server-manager/discussions/categories/ideas) works well too.
+
+        The app runs the official, unmodified (vanilla) servers, so mods and plugins are out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: What would you like to be able to do, and what makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: How you picture it, in the app, the portal or both. Sketches and screenshots welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Anything else you've tried?
+      description: Other ways you've done it, or other apps that do it well.
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Which edition's servers?
+      options:
+        - Java Edition
+        - Bedrock Edition
+        - Both
+        - It isn't about a server
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Helping out
+      options:
+        - label: I'd like to help build this (see the contributing guide).
