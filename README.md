@@ -2,10 +2,11 @@
 
 <img src="packaging/io.github.McServerManager.svg" width="96" alt="">
 
-# Minecraft Server Manager
+# Worldkeeper
 
 **Set up and run official Minecraft servers on Linux, for Java Edition and Bedrock Edition.**<br>
-A friendly desktop app, plus a web portal for looking after your servers from any phone or computer at home.
+A friendly desktop app, plus a web portal for looking after your servers from any phone or computer at home.<br>
+<sub>Formerly called Minecraft Server Manager.</sub>
 
 ![Linux](https://img.shields.io/badge/Linux-x86--64-2d2d2d?logo=linux&logoColor=white)
 ![GTK 4](https://img.shields.io/badge/GTK_4-libadwaita-4a86cf?logo=gnome&logoColor=white)
@@ -13,7 +14,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 [![License: AGPL v3 or later](https://img.shields.io/badge/License-AGPL_v3+-a42e2b)](LICENSE)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/NickLeStrange/worldkeeper/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/worldkeeper/wiki) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -95,8 +96,8 @@ problems, and every problem found was fixed. Automated security tests
 are run.
 
 **Questions, ideas or something to show?** Join the
-[Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions); start with the
-[welcome post](https://github.com/NickLeStrange/minecraft-server-manager/discussions/1).
+[Discussions](https://github.com/NickLeStrange/worldkeeper/discussions); start with the
+[welcome post](https://github.com/NickLeStrange/worldkeeper/discussions/1).
 
 **Found a security problem?** Please report it privately, as described in
 [SECURITY.md](SECURITY.md), and never in a public issue.
@@ -113,15 +114,15 @@ behaviour that breaks it.
 The easiest way is the AppImage: a single file that runs on any x86-64 Linux desktop
 (GNOME, KDE Plasma, XFCE, Cinnamon, MATE…) with Python, GTK 4 and libadwaita included.
 
-**Download** `Minecraft_Server_Manager-x86_64.AppImage` from the
-[latest release](https://github.com/NickLeStrange/minecraft-server-manager/releases/latest). Each release also has a `.sha256` file: to check the
+**Download** `Worldkeeper-x86_64.AppImage` from the
+[latest release](https://github.com/NickLeStrange/worldkeeper/releases/latest). Each release also has a `.sha256` file: to check the
 download is complete and unchanged, put both files in one folder and run
-`sha256sum -c Minecraft_Server_Manager-x86_64.AppImage.sha256` (it should say `OK`).
+`sha256sum -c Worldkeeper-x86_64.AppImage.sha256` (it should say `OK`).
 
 ```
-chmod +x Minecraft_Server_Manager-x86_64.AppImage
-./Minecraft_Server_Manager-x86_64.AppImage             # run it
-./Minecraft_Server_Manager-x86_64.AppImage --install   # add it to the app menu (optional)
+chmod +x Worldkeeper-x86_64.AppImage
+./Worldkeeper-x86_64.AppImage             # run it
+./Worldkeeper-x86_64.AppImage --install   # add it to the app menu (optional)
 ```
 
 Or run it from this folder on Ubuntu:
@@ -141,7 +142,7 @@ install it (`openjdk-25-jre-headless` for current releases).
 packaging/build-appimage.sh
 ```
 
-This writes `dist/Minecraft_Server_Manager-x86_64.AppImage`. It needs `curl` and an internet
+This writes `dist/Worldkeeper-x86_64.AppImage`. It needs `curl` and an internet
 connection: the first build downloads micromamba, appimagetool and conda-forge's Python,
 GTK 4 and libadwaita (about 150 MB, cached in `packaging/.cache`). conda-forge builds these
 to run on older Linux systems too, so the AppImage isn't tied to the computer that built it.
@@ -154,7 +155,7 @@ the release with the changelog as its notes, and attaches the AppImage and its c
 ## User guide
 
 A friendly, illustrated guide for players is on the
-**[wiki](https://github.com/NickLeStrange/minecraft-server-manager/wiki)**. Start at its Home page:
+**[wiki](https://github.com/NickLeStrange/worldkeeper/wiki)**. Start at its Home page:
 it takes you from checking your computer to your first server, page by page.
 
 The same guide comes with the app, so it works without the internet: open it with
@@ -167,7 +168,7 @@ The wiki is built from `docs/index.html`, so the guide is only ever written in o
 changing the guide, rebuild the wiki and publish it:
 
 ```bash
-git clone https://github.com/NickLeStrange/minecraft-server-manager.wiki.git ../wiki
+git clone https://github.com/NickLeStrange/worldkeeper.wiki.git ../wiki
 python3 tools/build-wiki.py ../wiki
 cd ../wiki && git add -A && git commit -m "Update from the user guide" && git push
 ```
@@ -348,7 +349,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_rename.py`: set-ups made under the old name keep working, and the old name is gone everywhere else. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -376,7 +377,7 @@ schedules a call there.
 
 ## License
 
-Minecraft Server Manager is free software, licensed under the
+Worldkeeper is free software, licensed under the
 [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`).
 
 - **You can** use it for anything, read the code, change it, and share it, changed or not.

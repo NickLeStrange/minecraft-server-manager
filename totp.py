@@ -60,7 +60,7 @@ def verify(secret, code, last_step=None, t=None):
     return found
 
 
-def uri(secret, account, issuer="Minecraft Server Manager"):
+def uri(secret, account, issuer="Worldkeeper"):
     """The otpauth:// link an authenticator app reads from the QR code."""
     label = quote(f"{issuer}:{account}", safe="")
     return (f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer, safe='')}"

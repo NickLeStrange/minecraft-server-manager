@@ -70,7 +70,10 @@ CADDY_ORIGIN = "dl.cloudsmith.io"
 CADDY_REPO = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
 CADDY_SITE_DIR = "/etc/caddy/mc-server-manager"
 CADDYFILE = "/etc/caddy/Caddyfile"
-CADDY_MARK = "# Written by Minecraft Server Manager."
+CADDY_MARK = "# Written by Worldkeeper."
+# How the app marked the file before it was renamed from Minecraft Server Manager (1.3.0): still
+# recognised, so an older set-up can be updated and removed.
+OLD_CADDY_MARKS = ("# Written by Minecraft Server Manager.",)
 CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
 PORTAL_GROUP = "mcsm-portal"            # Caddy and the service: who may use the portal's socket
 PORTAL_FILE = ETC + "/portal.json"
@@ -211,7 +214,7 @@ def make_user():
     except KeyError:
         nologin = shutil.which("nologin") or "/usr/sbin/nologin"
         run(["useradd", "--system", "--user-group", "--home-dir", DATA, "--no-create-home",
-             "--shell", nologin, "--comment", "Minecraft Server Manager", SYSTEM_USER])
+             "--shell", nologin, "--comment", "Worldkeeper", SYSTEM_USER])
     pw = pwd.getpwnam(SYSTEM_USER)
     for d, mode in ((DATA, 0o750), (SERVERS, 0o770), (SPOOL, 0o770), (DATA + "/.config", 0o700),
                     (DATA + "/.config/mc-server-manager", 0o700), (DATA + "/.cache", 0o700)):
@@ -314,7 +317,7 @@ def install_release(kind, source):
     os.replace(tmp, os.path.join(OPT, "current"))
     # the helper the polkit rule points at (stdlib only: runs with the system's python3)
     with open(HELPER + ".new", "w") as f:
-        f.write(f'#!/bin/sh\n# Remote access set-up for Minecraft Server Manager (run through pkexec).\n'
+        f.write(f'#!/bin/sh\n# Remote access set-up for Worldkeeper (run through pkexec).\n'
                 f'exec /usr/bin/python3 -I "{OPT}/current/app/system.py" "$@"\n')
     os.chmod(HELPER + ".new", 0o755)
     os.replace(HELPER + ".new", HELPER)
@@ -331,7 +334,7 @@ POLICY = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Minecraft Server Manager</vendor>
+  <vendor>Worldkeeper</vendor>
   <action id="{POLICY_ID}">
     <description>Change remote access to your Minecraft servers</description>
     <message>Changing remote access to your Minecraft servers needs your password.</message>
@@ -346,7 +349,7 @@ POLICY = f"""<?xml version="1.0" encoding="UTF-8"?>
 """
 
 UNIT_TEXT = f"""[Unit]
-Description=Minecraft Server Manager background service
+Description=Worldkeeper background service
 Documentation=file://{OPT}/current/app/docs/index.html
 After=network-online.target
 Wants=network-online.target
@@ -516,11 +519,11 @@ def install_caddy():
         f.write(p.stdout)
     os.chmod(CADDY_KEYRING, 0o644)
     with open(CADDY_LIST, "w") as f:
-        f.write(f"# Caddy web server (added by Minecraft Server Manager)\n"
+        f.write(f"# Caddy web server (added by Worldkeeper)\n"
                 f"deb [signed-by={CADDY_KEYRING}] {CADDY_REPO}\n")
     os.chmod(CADDY_LIST, 0o644)
     with open(CADDY_PIN, "w") as f:
-        f.write("# Caddy from its own repository (added by Minecraft Server Manager), ahead of older copies.\n"
+        f.write("# Caddy from its own repository (added by Worldkeeper), ahead of older copies.\n"
                 f"Package: caddy\nPin: origin {CADDY_ORIGIN}\nPin-Priority: 600\n")
     os.chmod(CADDY_PIN, 0o644)
     try:
@@ -744,7 +747,7 @@ def caddyfile_is_ours_or_missing():
     """True if Caddy's main settings file is the app's own (or there isn't one)."""
     try:
         with open(CADDYFILE) as f:
-            return f.read().startswith(CADDY_MARK)
+            return f.read().startswith((CADDY_MARK,) + OLD_CADDY_MARKS)
     except FileNotFoundError:
         return True
     except OSError:
@@ -874,6 +877,10 @@ def site_text(port, names):
 """
 
 
+FIREWALL_COMMENT = "Worldkeeper portal"
+OLD_FIREWALL_COMMENTS = ("Minecraft Server Manager portal",)
+
+
 def firewall(port, allow):
     """If the ufw firewall is on, let (or stop letting) the home network reach the portal."""
     if not shutil.which("ufw"):
@@ -882,9 +889,12 @@ def firewall(port, allow):
     if "Status: active" not in st:
         return
     for net in PRIVATE_NETS:
-        cmd = ["ufw"] + ([] if allow else ["delete"]) + ["allow", "from", net, "to", "any", "port", str(port),
-                                                          "proto", "tcp", "comment", "Minecraft Server Manager portal"]
-        run(cmd, check=False)
+        rule = ["allow", "from", net, "to", "any", "port", str(port), "proto", "tcp", "comment"]
+        if allow:
+            run(["ufw"] + rule + [FIREWALL_COMMENT], check=False)
+        else:   # also the rules made before the app was renamed
+            for comment in (FIREWALL_COMMENT,) + OLD_FIREWALL_COMMENTS:
+                run(["ufw", "delete"] + rule + [comment], check=False)
 
 
 MAX_CERT = 64 * 1024
@@ -1071,7 +1081,7 @@ def cmd_check(_args):
 
 def main():
     """Parse the command line and run the command; exit code 1 with a message on failure."""
-    ap = argparse.ArgumentParser(description="Set up remote access for Minecraft Server Manager.")
+    ap = argparse.ArgumentParser(description="Set up remote access for Worldkeeper.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("install", "update"):
         p = sub.add_parser(name)

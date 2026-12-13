@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""Backend for Minecraft Server Manager.
+"""Backend for Worldkeeper.
 
 Handles downloading/installing the official vanilla servers, running the
 server process, tracking its state and online players, and reading/writing
@@ -233,7 +233,7 @@ def install_bedrock(cfg, url, progress, update=False):
 def write_eula(directory):
     """Write eula.txt with eula=true. Only called after the user ticked the EULA box."""
     with open(os.path.join(directory, "eula.txt"), "w") as f:
-        f.write("# Accepted via Minecraft Server Manager (%s)\n" % EULA_URL)
+        f.write("# Accepted via Worldkeeper (%s)\n" % EULA_URL)
         f.write("# %s\n" % datetime.now().strftime("%a %b %d %H:%M:%S %Y"))
         f.write("eula=true\n")
 

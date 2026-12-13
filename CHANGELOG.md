@@ -1,8 +1,18 @@
 # Changelog
 
-Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINOR.PATCH:
+Every version of Worldkeeper (called Minecraft Server Manager before 1.3.0), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
+
+## 1.3.0 - 2026-12-13
+
+- Minecraft Server Manager is now called **Worldkeeper**, so it can't be mixed up with other
+  apps of the same name. The app, the web portal, the user guide and the AppImage
+  (`Worldkeeper-x86_64.AppImage`) all use the new name, and the project lives at
+  github.com/NickLeStrange/worldkeeper (old links still work).
+- Nothing about your servers changes, and an existing remote access set-up keeps working. Apps
+  you added before, such as your authenticator app, may still show the old name.
+- The app menu still finds it if you search for "Minecraft Server Manager".
 
 ## 1.2.2 - 2026-12-13
 

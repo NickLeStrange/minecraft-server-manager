@@ -35,7 +35,7 @@ LICENSE_SPDX = "AGPL-3.0-or-later"
 LICENSE_FILE = os.path.join(HERE, "LICENSE")
 # Where this version's source code is. If you share a changed version of the app, or let people
 # use a changed portal over a network, point this at your own changed source (AGPL section 13).
-SOURCE_URL = "https://github.com/NickLeStrange/minecraft-server-manager"
+SOURCE_URL = "https://github.com/NickLeStrange/worldkeeper"
 
 
 def source_url(v=None):

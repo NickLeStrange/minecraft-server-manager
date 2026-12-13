@@ -1,6 +1,6 @@
 # Builds and publishes the AppImage for every version tag (vX.Y.Z):
 #   1. checks the tag matches VERSION, and runs the tests
-#   2. builds dist/Minecraft_Server_Manager-x86_64.AppImage and its SHA-256 checksum
+#   2. builds dist/Worldkeeper-x86_64.AppImage and its SHA-256 checksum
 #   3. creates the GitHub release (notes from CHANGELOG.md) and attaches both files
 # It can also be run by hand (Actions → Release → Run workflow) for an existing tag.
 #
@@ -32,7 +32,7 @@ jobs:
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
-      APPIMAGE: Minecraft_Server_Manager-x86_64.AppImage
+      APPIMAGE: Worldkeeper-x86_64.AppImage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

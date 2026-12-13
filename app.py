@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""Minecraft Server Manager — a GTK4/libadwaita app for running vanilla
+"""Worldkeeper — a GTK4/libadwaita app for running vanilla
 Minecraft Java and Bedrock dedicated servers on Ubuntu.
 
 This file is the user interface; start the app with `python3 app.py`.
@@ -60,7 +60,7 @@ from core import State, ui  # noqa: E402
 from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
-APP_NAME = "Minecraft Server Manager"
+APP_NAME = "Worldkeeper"
 APP_VERSION = version.VERSION
 REPO_URL = version.SOURCE_URL
 
@@ -3085,7 +3085,7 @@ class MainWindow(Adw.ApplicationWindow):
                 + AI_NOTE + "\n\n" + SECURITY_NOTE),
             release_notes_version=APP_VERSION,
             release_notes=_release_notes(),
-            debug_info=self._debug_info(), debug_info_filename="minecraft-server-manager-info.txt")
+            debug_info=self._debug_info(), debug_info_filename="worldkeeper-info.txt")
         d.add_link("User Guide", GLib.filename_to_uri(GUIDE))
         d.add_link("Source Code", version.source_url())
         d.add_credit_section("Written with", ["Claude, an AI model by Anthropic https://www.anthropic.com/claude"])

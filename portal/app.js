@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2026 NickLeStrange */
-/* Minecraft Server Manager: the web portal.
+/* Worldkeeper: the web portal.
  *
  * One page. It signs in (password, then the authenticator app's code), opens the live event
  * stream (/api/events: a snapshot first, then every change as it happens) and runs actions with
@@ -348,7 +348,7 @@ function codeForm(title, intro, path, extra) {
 }
 
 function showCode() {
-  codeForm("Authenticator code", "Open the authenticator app on your phone and type the code it shows for Minecraft Server Manager.",
+  codeForm("Authenticator code", "Open the authenticator app on your phone and type the code it shows for Worldkeeper (or for Minecraft Server Manager, if you added it before the app was renamed).",
            "/api/login/code");
 }
 
