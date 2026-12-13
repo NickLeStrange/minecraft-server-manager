@@ -1,7 +1,9 @@
 # Builds and publishes the AppImage for every version tag (vX.Y.Z):
 #   1. checks the tag matches VERSION, and runs the tests
-#   2. builds dist/Worldkeeper-x86_64.AppImage and its SHA-256 checksum
-#   3. creates the GitHub release (notes from CHANGELOG.md) and attaches both files
+#   2. builds dist/Worldkeeper-x86_64.AppImage, its SHA-256 checksum and its .zsync file (for
+#      AppImageUpdate and app managers)
+#   3. creates the GitHub release (notes from CHANGELOG.md) and attaches the three files
+#   4. checks the released AppImage the way the AppImage catalogue does (catalog-check.yml)
 # It can also be run by hand (Actions → Release → Run workflow) for an existing tag.
 #
 # Security: each action is pinned to an exact commit, the workflow only gets the permissions it
@@ -61,7 +63,9 @@ jobs:
 
       - name: Build the AppImage
         run: |
+          sudo apt-get install -y -q zsync appstream
           packaging/build-appimage.sh
+          [ -s "dist/$APPIMAGE.zsync" ] || { echo "::error::No .zsync file was written"; exit 1; }
           cd dist && sha256sum "$APPIMAGE" > "$APPIMAGE.sha256" && cat "$APPIMAGE.sha256"
 
       - name: Create the release and attach the AppImage
@@ -70,4 +74,12 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "Version $VERSION" --notes "$notes"
           fi
-          gh release upload "$TAG" "dist/$APPIMAGE" "dist/$APPIMAGE.sha256" --clobber
+          gh release upload "$TAG" "dist/$APPIMAGE" "dist/$APPIMAGE.sha256" "dist/$APPIMAGE.zsync" --clobber
+
+  catalogue-check:
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/catalog-check.yml
+    with:
+      tag: ${{ github.event.inputs.tag || github.ref_name }}

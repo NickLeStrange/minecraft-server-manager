@@ -58,6 +58,11 @@ find "$U/lib" -maxdepth 1 -name '*.a' -delete
 rm -rf "$U/lib/python$PY"/{test,idlelib,tkinter,turtledemo,ensurepip,lib2to3,pydoc_data,unittest/test,config-*}
 find "$U/lib/python$PY/site-packages" -maxdepth 1 \( -name 'pip' -o -name 'pip-*' -o -name 'setuptools*' -o -name 'wheel*' \) -exec rm -rf {} +
 find "$U/share/icons" -mindepth 1 -maxdepth 1 ! -name Adwaita ! -name hicolor -exec rm -rf {} +
+# GTK's demo programs' AppStream files (they'd fail the AppImage catalogue's checks; the app's
+# own is added below), and libgcc_s, which every Linux system has (the AppImage catalogue's
+# excludelist): the bundled libraries need nothing newer than GCC 4.8's.
+rm -rf "$U/share/metainfo" "$U/share/appdata"
+rm -f "$U"/lib/libgcc_s.so "$U"/lib/libgcc_s.so.1 "$U"/lib/libgcc_s_asneeded.so
 
 # ---- 4. the app ------------------------------------------------------------------------
 echo ">> Adding the app"
@@ -76,6 +81,14 @@ mkdir -p "$U/share/applications" "$U/share/icons/hicolor/scalable/apps" "$U/shar
 cp "$APPDIR/$APP_ID.desktop" "$U/share/applications/"
 cp "$PKG/$APP_ID.svg" "$U/share/icons/hicolor/scalable/apps/"
 cp "$PKG/$APP_ID.png" "$U/share/icons/hicolor/256x256/apps/"
+# The AppStream metainfo (description, screenshots, release notes from CHANGELOG.md)
+mkdir -p "$U/share/metainfo"
+"$U/bin/python3" "$PKG/metainfo.py" "$U/share/metainfo/$APP_ID.appdata.xml"
+if command -v appstreamcli >/dev/null; then
+  appstreamcli validate-tree --no-net "$U" >/dev/null || { appstreamcli validate-tree --no-net "$U"; exit 1; }
+else
+  echo "   (appstreamcli isn't installed, so the metainfo wasn't checked)"
+fi
 
 # Fonts: use the computer's own fonts and font settings.
 mkdir -p "$U/etc/fonts"
@@ -108,6 +121,10 @@ echo ">> Packing"
 out="$OUT/Worldkeeper-x86_64.AppImage"
 rm -f "$out"
 # --appimage-extract-and-run: run appimagetool without needing FUSE on the build computer
-"$CACHE/appimagetool" --appimage-extract-and-run --no-appstream "$APPDIR" "$out"
+# -u: where AppImageUpdate and app managers find newer versions: the .zsync file each release
+# has, which appimagetool writes into the folder it runs in (so it runs in dist/)
+UPDATE_INFO="gh-releases-zsync|NickLeStrange|worldkeeper|latest|Worldkeeper-x86_64.AppImage.zsync"
+rm -f "$out.zsync"
+(cd "$OUT" && "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$out")
 echo
 echo "Built $out: version $VERSION ($(du -h "$out" | cut -f1))"

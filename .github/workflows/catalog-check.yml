@@ -1,0 +1,124 @@
+# Checks a released AppImage the way the AppImage catalogue (appimage.github.io) tests
+# submissions, so a release that would fail there is noticed here first:
+#   1. the AppImage is type 2, and its AppDir passes the catalogue's appdir-lint.sh (desktop
+#      file, AppStream metainfo, no libraries from the excludelist)
+#   2. it runs with the oldest supported Ubuntu LTS's C library (it runs on that Ubuntu)
+#   3. it has update information
+#   4. started without network in firejail on Xvfb (800×600, like the catalogue), it shows a
+#      window within 30 seconds; a screenshot is kept as an artifact, with a warning if the
+#      window is mostly dark (the catalogue asks for a light theme by default)
+# It runs after every release (release.yml), and by hand: Actions → Catalogue check → Run.
+#
+# Security: read-only permissions; the catalogue's scripts are pinned to exact commits; the
+# AppImage runs without network and without the token.
+
+name: Catalogue check
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to check (for example v1.3.1)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # the catalogue's lint script and the AppImage project's excludelist, at fixed commits
+  LINT_URL: https://raw.githubusercontent.com/AppImage/appimage.github.io/ab912b8feec48555b5ecb14211e2aced84aa294f/code/appdir-lint.sh
+  EXCLUDELIST_URL: https://raw.githubusercontent.com/AppImage/AppImages/c6b215fdd8b3d4df8de5e78debbe34ebea454259/excludelist
+  APPIMAGE: Worldkeeper-x86_64.AppImage
+
+jobs:
+  check:
+    runs-on: ubuntu-22.04      # the oldest Ubuntu LTS still supported, as in the catalogue
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Install the test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb x11-utils xdotool imagemagick firejail libfuse2 \
+            desktop-file-utils appstream libfile-mimeinfo-perl libgl1-mesa-dri
+
+      - name: Download the AppImage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$APPIMAGE" -p "$APPIMAGE.sha256" -p "$APPIMAGE.zsync"
+          sha256sum -c "$APPIMAGE.sha256"
+          chmod +x "$APPIMAGE"
+
+      - name: Type 2 AppImage, and the catalogue's lint
+        run: |
+          [ "$(dd if="$APPIMAGE" bs=1 skip=8 count=3 2>/dev/null | od -An -c | tr -d ' ')" = 'AI002' ] \
+            || { echo "::error::Not a type 2 AppImage"; exit 1; }
+          ./"$APPIMAGE" --appimage-extract >/dev/null
+          curl -fsSL -o appdir-lint.sh "$LINT_URL"
+          curl -fsSL -o excludelist "$EXCLUDELIST_URL"
+          EXCLUDELIST="$PWD/excludelist" bash appdir-lint.sh "$PWD/squashfs-root" | tee lint.txt
+          grep -q '^Lint found no fatal issues' lint.txt || { echo "::error::appdir-lint.sh found a fatal issue"; exit 1; }
+          if grep -q '^WARNING' lint.txt; then
+            grep '^WARNING' lint.txt | while read -r line; do echo "::warning::$line"; done
+          fi
+
+      - name: C library and update information
+        run: |
+          need="$(find squashfs-root -type f -exec sh -c 'file -b "$1" | grep -q ELF && objdump -T "$1" 2>/dev/null' _ {} \; \
+                  | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -t. -k2,2n -u | tail -1)"
+          have="GLIBC_$(ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$')"
+          echo "Needs $need; this Ubuntu has $have"
+          [ "$(printf '%s\n%s\n' "${need#GLIBC_}" "${have#GLIBC_}" | sort -V | tail -1)" = "${have#GLIBC_}" ] \
+            || { echo "::error::Needs $need, newer than this Ubuntu's $have"; exit 1; }
+          info="$(./"$APPIMAGE" --appimage-updateinformation)"
+          echo "Update information: $info"
+          [ -n "$info" ] || { echo "::error::No update information"; exit 1; }
+
+      - name: Starts without network and shows a window
+        run: |
+          Xvfb :99 -screen 0 800x600x24 >/dev/null 2>&1 &
+          export DISPLAY=:99
+          sleep 2
+          firejail --quiet --noprofile --net=none --appimage ./"$APPIMAGE" > app.log 2>&1 &
+          pid=$!
+          has_window() { timeout 5 xdotool search --onlyvisible --name '.' >/dev/null 2>&1; }
+          sleep 10
+          for i in $(seq 1 20); do
+            kill -0 $pid 2>/dev/null || break
+            has_window && break
+            sleep 1
+          done
+          sleep 2
+          import -window root screenshot.png || true
+          ok=true
+          if ! kill -0 $pid 2>/dev/null; then
+            echo "::error::The app exited instead of showing a window"; ok=false
+          elif ! has_window; then
+            echo "::error::No window within 30 seconds"; ok=false
+          else
+            echo "Windows: $(xdotool search --onlyvisible --name '.' getwindowname %@ | tr '\n' '|')"
+            mean="$(convert screenshot.png -colorspace gray -resize 200x -format '%[fx:mean]' info:)"
+            echo "Mean brightness: $mean"
+            awk -v m="$mean" 'BEGIN { exit !(m < 0.35) }' && echo "::warning::The window is mostly dark"
+          fi
+          kill $pid 2>/dev/null || true
+          sleep 2
+          echo "---- the app's output"; cat app.log
+          $ok
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: catalogue-check-${{ inputs.tag }}
+          path: |
+            screenshot.png
+            lint.txt
+            app.log
+          if-no-files-found: ignore

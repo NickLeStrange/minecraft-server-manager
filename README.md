@@ -125,6 +125,9 @@ chmod +x Worldkeeper-x86_64.AppImage
 ./Worldkeeper-x86_64.AppImage --install   # add it to the app menu (optional)
 ```
 
+The AppImage can update itself: [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate)
+and app managers such as AppImageLauncher find each new release, and download only what changed.
+
 Or run it from this folder on Ubuntu:
 
 ```
@@ -150,7 +153,10 @@ to run on older Linux systems too, so the AppImage isn't tied to the computer th
 
 Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 pushing a version tag (`vX.Y.Z`, matching `VERSION`) runs the tests, builds the AppImage, creates
-the release with the changelog as its notes, and attaches the AppImage and its checksum.
+the release with the changelog as its notes, and attaches the AppImage, its checksum and its
+`.zsync` file (for updates). Then [`catalog-check.yml`](.github/workflows/catalog-check.yml) tests
+the released AppImage the way the [AppImage catalogue](https://appimage.github.io) does: its lint,
+the oldest supported Ubuntu, and a window within 30 seconds without network.
 
 ## User guide
 
@@ -349,7 +355,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_rename.py`: set-ups made under the old name keep working, and the old name is gone everywhere else. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_rename.py`: set-ups made under the old name keep working, and the old name is gone everywhere else. `test_packaging.py`: the AppStream metainfo, update information and release checks meet the AppImage catalogue's rules. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -362,7 +368,7 @@ the docstring at the top of each file.
 | `restore_ui.py` | The "Restore a Backup" dialog. |
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |
-| `packaging/` | The AppImage build, its start script and desktop entry, and the app icon (`io.github.McServerManager.svg`, an original pixel-art face). The portal (`portal/icon.svg`) and the guide (`docs/img/icon.svg`) keep copies of it; `tests/test_icon.py` checks they match. |
+| `packaging/` | The AppImage build, its start script and desktop entry, `metainfo.py` (the AppStream description, screenshots and release notes that software centres show), and the app icon (`io.github.McServerManager.svg`, an original pixel-art face). The portal (`portal/icon.svg`) and the guide (`docs/img/icon.svg`) keep copies of it; `tests/test_icon.py` checks they match. |
 
 The window never changes a server itself. It asks the service to run an action (such as
 `server.start` or `backups.restore`) and shows the events the service sends back (console

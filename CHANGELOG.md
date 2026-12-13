@@ -4,6 +4,15 @@ Every version of Worldkeeper (called Minecraft Server Manager before 1.3.0), new
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.3.1 - 2026-12-13
+
+- The AppImage can update itself: AppImageUpdate and app managers such as AppImageLauncher
+  find new versions, and download only what changed.
+- Software centres and the AppImage catalogue now show Worldkeeper's description, screenshots
+  and release notes.
+- The AppImage is tidier: it no longer contains files for GTK's demo programs, or a system
+  library every computer already has.
+
 ## 1.3.0 - 2026-12-13
 
 - Minecraft Server Manager is now called **Worldkeeper**, so it can't be mixed up with other
