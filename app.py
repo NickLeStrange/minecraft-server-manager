@@ -74,7 +74,8 @@ SECURITY_NOTE = (
     "authenticator app code for each person, and permissions you choose per person. Passwords are "
     "stored only as secure hashes, server passwords and folder paths are never shown in the portal, "
     "and every change is recorded in an activity log. Claude has also reviewed the whole app "
-    "looking only for security problems, and every problem found was fixed.")
+    "looking only for security problems, and every problem found was fixed. Automated security "
+    "tests check these protections every time the tests are run.")
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "index.html")
 
 

@@ -89,7 +89,9 @@ password. The web portal works only on your home network, over HTTPS, with a pas
 authenticator app code for each person, and permissions chosen per person. Passwords are stored only
 as secure hashes, server passwords and folder paths are never shown in the portal, and every change
 is recorded in an activity log. Claude has also reviewed the whole app looking only for security
-problems, and every problem found was fixed.
+problems, and every problem found was fixed. Automated security tests
+([`tests/test_security.py`](tests/test_security.py)) check these protections every time the tests
+are run.
 
 ## Get it running
 
@@ -269,7 +271,7 @@ the docstring at the top of each file.
 | `remote_ui.py` | The "Remote Access" dialog. |
 | `portal.py` | The web portal's server side, inside the service: sign-in, sessions, the live events, uploads and the page's files. |
 | `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. Run `python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
