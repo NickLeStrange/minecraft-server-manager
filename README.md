@@ -109,9 +109,6 @@ The easiest way is the AppImage: a single file that runs on any x86-64 Linux des
 [latest release](https://github.com/NickLeStrange/minecraft-server-manager/releases/latest). Each release also has a `.sha256` file: to check the
 download is complete and unchanged, put both files in one folder and run
 `sha256sum -c Minecraft_Server_Manager-x86_64.AppImage.sha256` (it should say `OK`).
-The same files are published under
-[Packages](https://github.com/NickLeStrange/minecraft-server-manager/pkgs/container/minecraft-server-manager), for fetching with
-[ORAS](https://oras.land): `oras pull ghcr.io/nicklestrange/minecraft-server-manager:latest`.
 
 ```
 chmod +x Minecraft_Server_Manager-x86_64.AppImage
@@ -144,8 +141,7 @@ to run on older Linux systems too, so the AppImage isn't tied to the computer th
 
 Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 pushing a version tag (`vX.Y.Z`, matching `VERSION`) runs the tests, builds the AppImage, creates
-the release with the changelog as its notes, attaches the AppImage and its checksum, and publishes
-them under Packages.
+the release with the changelog as its notes, and attaches the AppImage and its checksum.
 
 ## User guide
 

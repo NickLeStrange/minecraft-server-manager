@@ -2,7 +2,6 @@
 #   1. checks the tag matches VERSION, and runs the tests
 #   2. builds dist/Minecraft_Server_Manager-x86_64.AppImage and its SHA-256 checksum
 #   3. creates the GitHub release (notes from CHANGELOG.md) and attaches both files
-#   4. publishes the AppImage to GitHub Packages (ghcr.io), tagged with the version and "latest"
 # It can also be run by hand (Actions → Release → Run workflow) for an existing tag.
 #
 # Security: each action is pinned to an exact commit, the workflow only gets the permissions it
@@ -21,7 +20,6 @@ on:
 
 permissions:
   contents: write      # create the release and attach files
-  packages: write      # publish to ghcr.io
 
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
@@ -73,19 +71,3 @@ jobs:
             gh release create "$TAG" --verify-tag --title "Version $VERSION" --notes "$notes"
           fi
           gh release upload "$TAG" "dist/$APPIMAGE" "dist/$APPIMAGE.sha256" --clobber
-
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128  # v2.0.4
-
-      - name: Publish to GitHub Packages
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          cd dist
-          oras push "$image:$VERSION,latest" \
-            --artifact-type application/vnd.appimage \
-            --annotation "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
-            --annotation "org.opencontainers.image.title=Minecraft Server Manager" \
-            --annotation "org.opencontainers.image.description=Set up and run official Minecraft servers on Linux (AppImage, x86-64)" \
-            --annotation "org.opencontainers.image.version=$VERSION" \
-            "$APPIMAGE:application/vnd.appimage" "$APPIMAGE.sha256:text/plain"
-          oras logout ghcr.io
