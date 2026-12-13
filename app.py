@@ -58,6 +58,23 @@ from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
+APP_VERSION = "1.0"
+REPO_URL = "https://github.com/NickLeStrange/minecraft-server-manager"
+
+# Shown in the About dialog (Details, and Legal → How this app is made).
+AI_NOTE = (
+    "This app is made by NickLeStrange together with Claude, an AI model by Anthropic. "
+    "NickLeStrange decides what the app should do and how, and approves every change before it is "
+    "published. Claude writes the code, the tests and the user guide to those instructions. AI can "
+    "make mistakes, so please report anything that looks wrong. No AI runs inside the app: it "
+    "doesn't send your servers, settings or anything else to Anthropic or any other AI service.")
+SECURITY_NOTE = (
+    "Security comes first. Changes to the computer's system settings always ask for the system "
+    "password. The web portal works only on your home network, over HTTPS, with a password and an "
+    "authenticator app code for each person, and permissions you choose per person. Passwords are "
+    "stored only as secure hashes, server passwords and folder paths are never shown in the portal, "
+    "and every change is recorded in an activity log. Claude has also reviewed the whole app "
+    "looking only for security problems, and every problem found was fixed.")
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "index.html")
 
 
@@ -73,6 +90,31 @@ def _icon_file():
 
 
 ICON_FILE = _icon_file()
+
+
+def _about_summary(dialog, text):
+    """Show a short description on the About dialog's first page, under the version.
+
+    libadwaita only shows the description (comments) on the Details page, so this puts a label
+    after the version button. If a later libadwaita lays the page out differently, nothing is
+    added (the full description is still under Details)."""
+    def find(w):
+        if isinstance(w, Gtk.Button) and w.has_css_class("app-version"):
+            return w
+        c = w.get_first_child()
+        while c:
+            r = find(c)
+            if r:
+                return r
+            c = c.get_next_sibling()
+        return None
+    version = find(dialog)
+    box = version.get_parent() if version else None
+    if not isinstance(box, Gtk.Box):
+        return
+    label = Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=48,
+                      margin_top=6, margin_bottom=6, css_classes=["dimmed"])
+    box.insert_child_after(label, version)
 
 CSS = """
 .state-pill { border-radius: 999px; padding: 6px 16px; font-weight: 800; }
@@ -3011,13 +3053,68 @@ class MainWindow(Adw.ApplicationWindow):
                lambda ok, r: self.toast("Backup saved and checked." if ok else f"Backup failed: {r}"))
 
     def about(self):
-        """Show the About dialog."""
-        d = Adw.AboutDialog(application_name=APP_NAME, version="1.0",
-                            application_icon=APP_ID,
-                            comments="Set up and manage vanilla Minecraft Java and Bedrock servers.\n"
-                                     "Not an official Minecraft product. Not approved by or associated "
-                                     "with Mojang or Microsoft.")
-        d.present(self)
+        """Show the About dialog: what the app does, what's new, links, credits and the details
+        to give when asking for help."""
+        d = Adw.AboutDialog(
+            application_name=APP_NAME, version=APP_VERSION, application_icon=APP_ID,
+            developer_name="NickLeStrange", developers=["NickLeStrange"],
+            website=REPO_URL, issue_url=REPO_URL + "/issues",
+            comments=(
+                "Set up and run your own Minecraft servers, for Java Edition and Bedrock Edition, "
+                "without typing commands.\n\n"
+                "Pick an edition and a version, and the app downloads the official server from "
+                "Mojang and gets it ready. Then start and stop it, follow the console, see who's "
+                "online, change the settings, add data packs, resource packs and add-ons, send "
+                "scheduled messages and restarts, and make and restore backups.\n\n"
+                "Your servers keep running in the background when the window is closed. With "
+                "remote access set up, you and the people you choose can also look after them from "
+                "a browser on any phone or computer in your home.\n\n"
+                + AI_NOTE + "\n\n" + SECURITY_NOTE),
+            release_notes_version=APP_VERSION,
+            release_notes=(
+                "<ul>"
+                "<li>Remove several packs at once, in the app and in the web portal.</li>"
+                "<li>Packs made for another Minecraft version are found, switched off and marked "
+                "with a warning; you can still switch them on.</li>"
+                "<li>An open web portal page refreshes itself after an update.</li>"
+                "<li>A new app icon, shared by the app, the web portal and the user guide.</li>"
+                "</ul>"),
+            debug_info=self._debug_info(), debug_info_filename="minecraft-server-manager-info.txt")
+        d.add_link("User Guide", GLib.filename_to_uri(GUIDE))
+        d.add_credit_section("Written with", ["Claude, an AI model by Anthropic https://www.anthropic.com/claude"])
+        d.add_legal_section("How this app is made", None, Gtk.License.CUSTOM,
+                            AI_NOTE + "\n\n" + SECURITY_NOTE)
+        d.add_acknowledgement_section("Built with", [
+            "GTK https://gtk.org", "libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
+            "Python https://www.python.org", "Caddy (web portal) https://caddyserver.com"])
+        d.add_legal_section(
+            "Minecraft", None, Gtk.License.CUSTOM,
+            "Not an official Minecraft product. Not approved by or associated with Mojang or "
+            "Microsoft. Minecraft is a trademark of Mojang Synergies AB. The server software is "
+            "downloaded from Mojang, and its EULA applies. The app's icon is original artwork.")
+        d.present(self)   # the page is built when shown, so the summary is added after this
+        _about_summary(d, "Set up and run your own Minecraft servers, for Java Edition and Bedrock "
+                          "Edition, without typing commands. Look after them here, or from any "
+                          "phone or computer in your home with the web portal.\n\n"
+                          "Made by NickLeStrange with Claude, an AI model by Anthropic, with "
+                          "security as a first priority. See Details.")
+
+    def _debug_info(self):
+        """What to include when asking for help: versions, how the app runs, where the logs are."""
+        system = bool(getattr(self.client, "system", False))
+        log = ("journalctl -u mc-server-manager" if system else
+               os.path.join(GLib.get_user_cache_dir(), "mc-server-manager", "service.log"))
+        return "\n".join([
+            f"{APP_NAME} {APP_VERSION}",
+            "Running from: " + ("AppImage" if os.environ.get("APPIMAGE") else "the app folder"),
+            "Background service: " + ("system service (remote access set up)" if system else
+                                      "this user's own service"),
+            f"Service log: {log}",
+            f"Python {sys.version.split()[0]}",
+            f"GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}",
+            f"libadwaita {Adw.get_major_version()}.{Adw.get_minor_version()}.{Adw.get_micro_version()}",
+            f"Servers: {len(self.ctrls) if hasattr(self, 'ctrls') else '?'}",
+        ]) + "\n"
 
     # ---- running in the system tray ----------------------------------------
     def _tray_ready(self):

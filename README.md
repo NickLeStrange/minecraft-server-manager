@@ -12,7 +12,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Python](https://img.shields.io/badge/Python-3-3776ab?logo=python&logoColor=white)
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -75,6 +75,21 @@ A friendly desktop app, plus a web portal for looking after your servers from an
   <img src=".github/screenshots/portal-phone-status.png" width="260" alt="Portal status on a phone"><br>
   <sub>The portal works on phones too.</sub>
 </p>
+
+## How this app is made
+
+This app is made by NickLeStrange together with [Claude](https://www.anthropic.com/claude), an AI
+model by Anthropic. NickLeStrange decides what the app should do and how, and approves every change
+before it is published; Claude writes the code, the tests and the user guide to those instructions.
+AI can make mistakes, so please report anything that looks wrong. No AI runs inside the app: it
+doesn't send your servers, settings or anything else to Anthropic or any other AI service.
+
+**Security comes first.** Changes to the computer's system settings always ask for the system
+password. The web portal works only on your home network, over HTTPS, with a password and an
+authenticator app code for each person, and permissions chosen per person. Passwords are stored only
+as secure hashes, server passwords and folder paths are never shown in the portal, and every change
+is recorded in an activity log. Claude has also reviewed the whole app looking only for security
+problems, and every problem found was fixed.
 
 ## Get it running
 
