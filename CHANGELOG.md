@@ -4,6 +4,13 @@ Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINO
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.1.3 - 2026-12-13
+
+- The AppImage is attached to each release, with a SHA-256 checksum to check the download, and
+  published under GitHub Packages.
+- Releases are built automatically: each version tag runs the tests, builds the AppImage and
+  publishes it.
+
 ## 1.1.2 - 2026-12-13
 
 - GitHub Discussions for questions, ideas and showing off set-ups, with a welcome post; the

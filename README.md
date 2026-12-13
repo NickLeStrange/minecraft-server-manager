@@ -105,6 +105,14 @@ are run.
 The easiest way is the AppImage: a single file that runs on any x86-64 Linux desktop
 (GNOME, KDE Plasma, XFCE, Cinnamon, MATE…) with Python, GTK 4 and libadwaita included.
 
+**Download** `Minecraft_Server_Manager-x86_64.AppImage` from the
+[latest release](https://github.com/NickLeStrange/minecraft-server-manager/releases/latest). Each release also has a `.sha256` file: to check the
+download is complete and unchanged, put both files in one folder and run
+`sha256sum -c Minecraft_Server_Manager-x86_64.AppImage.sha256` (it should say `OK`).
+The same files are published under
+[Packages](https://github.com/NickLeStrange/minecraft-server-manager/pkgs/container/minecraft-server-manager), for fetching with
+[ORAS](https://oras.land): `oras pull ghcr.io/nicklestrange/minecraft-server-manager:latest`.
+
 ```
 chmod +x Minecraft_Server_Manager-x86_64.AppImage
 ./Minecraft_Server_Manager-x86_64.AppImage             # run it
@@ -133,6 +141,11 @@ connection: the first build downloads micromamba, appimagetool and conda-forge's
 GTK 4 and libadwaita (about 150 MB, cached in `packaging/.cache`). conda-forge builds these
 to run on older Linux systems too, so the AppImage isn't tied to the computer that built it.
 `packaging/AppRun` is the start script inside the AppImage.
+
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
+pushing a version tag (`vX.Y.Z`, matching `VERSION`) runs the tests, builds the AppImage, creates
+the release with the changelog as its notes, attaches the AppImage and its checksum, and publishes
+them under Packages.
 
 ## User guide
 
