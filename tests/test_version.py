@@ -55,6 +55,20 @@ class Version(unittest.TestCase):
         self.assertIn('("VERSION", "CHANGELOG.md", "LICENSE")', read("system.py"))
         self.assertTrue(version.changes(), "What's New has this version's changes")
 
+    def test_security_policy_supports_this_version(self):
+        """SECURITY.md's supported-versions table names this version's MAJOR.MINOR as the newest,
+        and every older line as unsupported."""
+        major, minor, _ = version.parse(version.VERSION)
+        rows = re.findall(r"^\| (\d+)\.(\d+)\.x( \(newest\))? \| (Yes|No)\b", read("SECURITY.md"), re.M)
+        self.assertTrue(rows, "SECURITY.md has a supported-versions table")
+        newest = [(int(a), int(b)) for a, b, n, ok in rows if n and ok == "Yes"]
+        self.assertEqual(newest, [(major, minor)],
+                         f"SECURITY.md must list {major}.{minor}.x (newest) as supported")
+        for a, b, n, ok in rows:
+            if not n:
+                self.assertEqual(ok, "No")
+                self.assertLess((int(a), int(b)), (major, minor))
+
 
 class Hook(unittest.TestCase):
     """The pre-commit hook, run by git in a throwaway repository."""
