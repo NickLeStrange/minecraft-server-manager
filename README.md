@@ -72,9 +72,13 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   network only, with no admin API and nothing on port 80. It passes requests to the service
   over a Unix socket only Caddy's group can open. The page (`portal/`) uses the same actions
   as the app, live events over Server-Sent Events, strict security headers and no outside
-  scripts. Sign-in is password then authenticator code; sessions are HttpOnly, Secure,
-  SameSite=Strict cookies that end after 30 idle minutes. `tests/test_parity.py` fails if
-  the app gains an action the portal can't use.
+  scripts. Sign-in is password then authenticator code; sessions are `__Host-` HttpOnly,
+  Secure, SameSite=Strict cookies that end after 30 idle minutes. Portal users never see
+  passwords from server.properties or folder paths, can't change RCON, query or management
+  server settings (another way in to the console), and can't point the world folder outside
+  the server folder. Requests are limited (128 at once, 32 per address, 20 seconds to send),
+  as is the unpacked size of uploaded packs. `tests/test_parity.py` fails if the app gains an
+  action the portal can't use.
 - **Portal users (☰ → Remote Access…):** the people who'll sign in to the web portal, each
   with a password (scrypt hash, at least 12 characters) and an authenticator app (TOTP codes,
   set up with a QR code), and their own permissions: what they may do, which servers, and

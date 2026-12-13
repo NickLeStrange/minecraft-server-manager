@@ -830,12 +830,33 @@ footer .panel { display: inline-block; max-width: 900px; }
         <li><b>Servers</b> on the left show which are running and how many people are playing. Click one to open it.</li>
         <li><b>Console</b> shows the server's messages as they happen. Type a command at the bottom (if you may send commands). Players are listed on the right, with buttons for the commands you're allowed.</li>
         <li><b>Status</b> shows CPU and memory use and the world's size. <b>Settings</b>, <b>Packs</b>, <b>Backups</b> and <b>Schedule</b> work like the tabs in the app.</li>
-        <li><b>Packs → Add packs</b> uploads pack files from the device you're using.</li>
+        <li><b>Packs → Add packs</b> uploads pack files from the device you're using. You can choose several at once. Files that weren't added (because the upload was stopped, or you signed out) are deleted after a while.</li>
+        <li><b>Settings</b> shows the server's settings, but a few can only be changed in the app on the server's computer: <b>RCON</b>, <b>query</b> and Java's <b>management server</b>. Each of them is another way to send commands to the server, which would get around the commands a person is allowed. Passwords in the settings, such as the RCON password, are never shown in the portal.</li>
         <li>Under <b>Manage</b>: set up new servers, edit the message templates, manage users and see the activity log, if you're allowed.</li>
         <li><b>Account</b> shows what you may do, and lets you change your password. You're signed out everywhere afterwards and sign in with the new one.</li>
         <li><b>Help</b> opens this guide.</li>
       </ul>
       <div class="callout note"><b class="t">Managing users from the portal</b>People allowed to <b>manage portal users</b> can add, change and remove users in the portal without your computer's password. They can only give the permissions, servers and commands they have themselves, and can't change anyone who has more. Users they add set up their authenticator app at their first sign-in.</div>
+
+      <h3 id="portal-safety">Keeping the portal safe</h3>
+      <p>The portal was built so that a stranger can't get in, and so that each person can only do what you allowed:</p>
+      <ul>
+        <li>Signing in takes a password <b>and</b> a code from the person's phone. Wrong tries lock the account for a while, and too many tries from one device are refused.</li>
+        <li>The connection is encrypted, and only devices on your home network can open the portal.</li>
+        <li>Every action is checked against the person's permissions on the server's computer, not just hidden in the page. Turning a user off or changing their password signs them out at once.</li>
+        <li>The portal never shows folders on your computer, or passwords from the server's settings. It runs as the <b>mcserver</b> user, which can't reach your own files.</li>
+        <li><b>Activity</b> records every change and every refused attempt, with the device's address.</li>
+      </ul>
+      <p>A few things are up to you:</p>
+      <ul>
+        <li><b>Give each person only what they need.</b> Someone who just restarts the server doesn't need to send commands or restore backups. Keep <b>manage portal users</b> for people you'd trust with your own account.</li>
+        <li><b>Set up the authenticator app when you add someone</b> (<b>Set up their authenticator app now</b>). If you leave it for later, whoever signs in first with the password sets it up, so hand the password over yourself.</li>
+        <li><b>Turn the portal off away from home.</b> If this computer is a laptop you take to a café, school or hotel, the people on that network count as "home network" too. <b>Turn Off…</b> before you go, and turn it on again at home.</li>
+        <li><b>Keep your own account safe.</b> Programs running as you can reach the servers' files, so anything that takes over your account could also change the servers and the portal's users. Your computer's password prompt stops people at an unlocked computer, not harmful programs. Only install software you trust, and lock the computer when you leave it.</li>
+        <li><b>Leave RCON off</b> unless you need it. If you turn it on, give it a long password and never forward its port: it lets anyone with the password send any command.</li>
+        <li><b>Look at Activity now and then</b>, and update the app when an update is offered.</li>
+      </ul>
+      <div class="callout note"><b class="t">Someone keeps locking a user out?</b>Anyone who knows a user name can lock that user out for 15 minutes by typing wrong passwords. That's the price of stopping password guessing. <b>Activity</b> shows the device's address for each wrong try, and you can unlock the user from their page.</div>
     </section>
 
     <section class="panel" id="faq" data-title="🛠️ Troubleshooting">
@@ -868,6 +889,17 @@ footer .panel { display: inline-block; max-width: 900px; }
       <details><summary>The Settings tab is nearly empty</summary><div>Start the server once. It creates its settings file the first time it starts, and then the settings appear.</div></details>
       <details><summary>I want a fresh new world</summary><div>Change <b>World name</b> in Settings to something new, and restart. The old world is kept, so change the name back to return to it.</div></details>
       <details><summary>I removed a pack by mistake</summary><div>It's in your computer's <b>Trash</b>. Restore it from there, or simply add it again.</div></details>
+      <details><summary>The portal: the browser warns the connection isn't private</summary><div>The device doesn't know the portal's certificate yet. Install it as described in <a href="#web-portal">Trusting the portal on each device</a>, then close and open the browser again. If you turned the portal off and on, or chose another port, the certificate stays the same.</div></details>
+      <details><summary>The portal: another device can't open it</summary><div>
+        <ul>
+          <li>Is the device on the <b>same network</b> as the server's computer? A phone using mobile data can't reach it.</li>
+          <li>Try the address with numbers (like <code>https://192.168.1.20:8443</code>) instead of the name ending in <code>.local</code>. Some devices and some browsers, such as browsers installed as Flatpaks on Linux, can't look up <code>.local</code> names.</li>
+          <li>Did the computer's address change? Click <b>Refresh…</b> next to <b>Addresses changed?</b> in <b>☰ → Remote Access…</b>.</li>
+          <li>Another firewall program (not the one built in to Ubuntu) may block the port: allow port <b>8443</b> (TCP) from your home network.</li>
+        </ul></div></details>
+      <details><summary>The portal: “Too many tries” or “locked”</summary><div>Wait a minute after “Too many tries”. A locked account opens again after 15 minutes, or straight away when you click <b>Unlock</b> on the user's page in <b>☰ → Remote Access…</b>.</div></details>
+      <details><summary>The portal: “Wait a moment” or “busy”</summary><div>The portal limits how many requests it handles at once, so nobody can overload your computer. Wait a few seconds and try again. If it keeps happening, look in <b>Activity</b> for a device you don't know.</div></details>
+      <details><summary>“The world name (level-name) isn't a plain folder name”</summary><div>The world name in Settings has a <code>/</code> or <code>\</code>, or is <code>.</code> or <code>..</code>, so the world could end up outside the server's folder. Give it a plain name such as <code>world</code>, and the server starts again.</div></details>
       <details><summary>The server keeps crashing</summary><div>After 3 crashes in 10 minutes the app stops restarting it. Scroll up in the Console to the first red lines. Recently added packs are a common cause: switch them off and try again.</div></details>
     </section>
 
@@ -889,6 +921,10 @@ footer .panel { display: inline-block; max-width: 900px; }
         <tr><td>server.properties</td><td>The server's settings file, edited in the Settings tab.</td></tr>
         <tr><td>Seed</td><td>The “recipe” that decides what a new world looks like.</td></tr>
         <tr><td>Whitelist / allowlist</td><td>A list of players allowed to join.</td></tr>
+        <tr><td>Web portal</td><td>Web pages for looking after your servers from a browser on another device in your home.</td></tr>
+        <tr><td>Authenticator app</td><td>A phone app that shows a new 6-digit code every 30 seconds, needed with the password to sign in to the portal.</td></tr>
+        <tr><td>Certificate</td><td>A file that lets a browser check it's talking to the real portal and not a fake one.</td></tr>
+        <tr><td>RCON</td><td>“Remote console”: a way for other programs to send commands to a Java server over the network.</td></tr>
       </table>
     </section>
   </main>
@@ -931,7 +967,7 @@ footer .panel { display: inline-block; max-width: 900px; }
       ["hide-online-players", "Hide online players", "some", "players", "Hides the names of who's online from the server list (the number still shows).", "On or off. Normally: off"],
       ["op-permission-level", "Operator permission level", "leave", "players", "How powerful operators are. 4 lets them do everything, including stopping the server; 2 lets them use most game commands.", "1 to 4. Normally: 4"],
       ["function-permission-level", "Function permission level", "leave", "players", "How powerful data pack functions are allowed to be.", "1 to 4. Normally: 2"],
-      ["level-name", "World name", "pop", "world", "The name of the world's folder. Type a new name to start a brand-new world; type the old name to go back to it.", "A folder name. Normally: world"],
+      ["level-name", "World name", "pop", "world", "The name of the world's folder. Type a new name to start a brand-new world; type the old name to go back to it. Just a name: no <code>/</code> or <code>\\</code>.", "A folder name. Normally: world"],
       ["level-seed", "World seed", "pop", "world", "The “recipe” for a new world. The same seed always makes the same landscape. Only used when a new world is created.", "Any text or number. Empty = random"],
       ["level-type", "World type", "some", "world", "The kind of landscape for a new world: normal, flat (great for building), large biomes, amplified (huge mountains) or a single biome.", "Only used when a new world is created. Normally: minecraft:normal"],
       ["generate-structures", "Generate structures", "some", "world", "Whether villages, temples and other buildings appear in newly explored land.", "On or off. Normally: on"],
@@ -964,7 +1000,7 @@ footer .panel { display: inline-block; max-width: 900px; }
       ["enable-status", "Enable status", "leave", "network", "Whether the server shows as online in the server list. When off, it looks offline, but people can still join.", "On or off. Normally: on"],
       ["enable-query", "Enable query", "leave", "network", "Lets server-list websites ask your server for its player count.", "On or off. Normally: off"],
       ["query.port", "Query port", "leave", "network", "The port used by Enable query.", "Normally: 25565"],
-      ["enable-rcon", "Enable RCON", "leave", "network", "Remote control: lets other programs send commands to the server over the network. This app doesn't need it. If you turn it on, use a strong password and never forward its port.", "On or off. Normally: off"],
+      ["enable-rcon", "Enable RCON", "leave", "network", "Remote control: lets other programs send commands to the server over the network. This app doesn't need it. If you turn it on, use a strong password and never forward its port. Only the app on the server's computer can change RCON settings: the web portal can't.", "On or off. Normally: off"],
       ["rcon.port", "RCON port", "leave", "network", "The port used by RCON.", "Normally: 25575"],
       ["rcon.password", "RCON password", "leave", "network", "The password for RCON.", "Normally: empty"],
       ["broadcast-rcon-to-ops", "Broadcast RCON to ops", "leave", "network", "Shows operators the commands sent through RCON.", "On or off. Normally: on"],
@@ -996,7 +1032,7 @@ footer .panel { display: inline-block; max-width: 900px; }
       ["default-player-permission-level", "Default player permission level", "pop", "players", "What new players are allowed to do. <b>Visitor</b>: look around only. <b>Member</b>: play normally. <b>Operator</b>: admin powers (only for a server just for people you trust).", "visitor, member or operator. Normally: member"],
       ["force-gamemode", "Force game mode", "some", "players", "Makes the game mode setting above win, even if it was changed after the world was created. Turn on if changing the game mode doesn't seem to work.", "On or off. Normally: off"],
       ["player-idle-timeout", "Idle kick timeout", "some", "players", "Kicks players who haven't done anything for this many minutes. 0 means never.", "Minutes. Normally: 30"],
-      ["level-name", "World name", "pop", "world", "The name of the world's folder (inside the <code>worlds</code> folder). Type a new name to start a brand-new world; type the old name to go back to it.", "A folder name. Normally: Bedrock level"],
+      ["level-name", "World name", "pop", "world", "The name of the world's folder (inside the <code>worlds</code> folder). Type a new name to start a brand-new world; type the old name to go back to it. Just a name: no <code>/</code> or <code>\\</code>.", "A folder name. Normally: Bedrock level"],
       ["level-seed", "World seed", "pop", "world", "The “recipe” for a new world. The same seed always makes the same landscape. Only used when a new world is created.", "Any text or number. Empty = random"],
       ["online-mode", "Online mode", "pop", "safety", "Checks that every player is signed in with a Microsoft (Xbox) account. <b>Keep it on.</b> Players joining over the internet always need to be signed in anyway.", "On or off. Normally: on"],
       ["allow-list", "Allowlist", "pop", "safety", "When on, only players on your list can join. Add friends with the <i>allowlist add</i> command on the Console tab. The best way to keep strangers out.", "On or off. Normally: off"],
