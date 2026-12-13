@@ -36,22 +36,26 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement privately, through GitHub's **Report content** option (see [How to report](#how-to-report) below). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to GitHub Support through GitHub's **Report content** option (see [How to report](#how-to-report) below), and the community leaders responsible for enforcement act on any such behavior they see. All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
 ## How to report
 
-- **Something posted here** (an issue, pull request, discussion or comment): open
-  the **⋯** menu on it, choose **Report content**, then **Report to repository admins**. Only the
-  maintainer sees the report, and the person you report isn't told who sent it.
-- **If it involves the maintainer**, or you'd rather GitHub's own staff looked at it: choose
-  **Report to GitHub support** instead, or use [GitHub's abuse form](https://github.com/contact/report-abuse).
+- **Something posted here** (an issue, pull request, discussion or comment): open the **⋯**
+  menu on it, choose **Report content**, then **Report abuse to GitHub Support**. GitHub's staff
+  review it in private, and the person you report isn't told who sent it.
+- **A user's behaviour in general:** on their GitHub profile, choose **Block or report**, then
+  **Report abuse**, or use [GitHub's abuse form](https://github.com/contact/report-abuse).
 - **Security problems** in the app aren't conduct problems: please follow the
   [security policy](SECURITY.md) instead, so they're never discussed in public.
 
-You'll hear back within 7 days. Please include links to what happened; screenshots help if it
-has been edited or deleted.
+Reports go to GitHub rather than to the maintainer, because GitHub only lets repositories owned
+by an organization receive reports directly. GitHub acts on its own
+[Community Guidelines](https://docs.github.com/en/site-policy/github-terms/github-community-guidelines),
+which cover harassment, abuse and spam. The maintainer also watches the project's spaces and
+moderates them under this code of conduct: hiding or removing comments, locking conversations,
+and blocking people who break it.
 
 ## Enforcement Guidelines
 

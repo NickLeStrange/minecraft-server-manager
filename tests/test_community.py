@@ -21,7 +21,8 @@ class Community(unittest.TestCase):
         self.assertNotIn("[INSERT", text, "the contact method is filled in")
         self.assertNotIn("+++", text, "no website front matter")
         self.assertIn("## How to report", text)
-        self.assertIn("Report to repository admins", text)
+        self.assertIn("Report abuse to GitHub Support", text)
+        self.assertNotIn("Report to repository admins", text, "only organizations' repositories have it")
 
     def test_contributing(self):
         text = read("CONTRIBUTING.md")
