@@ -24,6 +24,10 @@ import version  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 RELEASES = 10          # how many versions the release notes go back
+# Link types that the AppStream of the AppImage catalogue's test system (Ubuntu 22.04,
+# appstreamcli 0.15) knows: newer ones such as vcs-browser and contribute are warnings there, and
+# any warning fails the catalogue's lint.
+URL_TYPES = {"homepage", "bugtracker", "faq", "help", "donation", "translate", "contact"}
 SCREENSHOTS = [        # (file in docs/img, caption)
     ("console.png", "Follow a running server's console, players and resource use"),
     ("new-server.png", "Set up a Java or Bedrock server in a few clicks"),
@@ -103,8 +107,6 @@ def build():
   <url type="homepage">{repo}</url>
   <url type="bugtracker">{repo}/issues</url>
   <url type="help">{repo}/wiki</url>
-  <url type="vcs-browser">{repo}</url>
-  <url type="contribute">{repo}/blob/main/CONTRIBUTING.md</url>
   <screenshots>
 {chr(10).join(shots)}
   </screenshots>

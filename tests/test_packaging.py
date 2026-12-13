@@ -43,6 +43,13 @@ class Metainfo(unittest.TestCase):
         self.assertEqual(r.find("launchable").text, "io.github.McServerManager.desktop")
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "packaging", r.find("launchable").text)))
 
+    def test_only_link_types_older_appstream_knows(self):
+        """The catalogue validates with Ubuntu 22.04's appstreamcli, where a newer link type
+        is a warning, and a warning fails."""
+        types = {u.get("type") for u in self.root.findall("url")}
+        self.assertTrue(types)
+        self.assertLessEqual(types, metainfo.URL_TYPES)
+
     def test_releases_from_changelog(self):
         releases = self.root.findall("releases/release")
         self.assertEqual(releases[0].get("version"), version.VERSION, "the newest release is this version")

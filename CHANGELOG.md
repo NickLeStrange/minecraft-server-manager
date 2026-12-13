@@ -4,6 +4,10 @@ Every version of Worldkeeper (called Minecraft Server Manager before 1.3.0), new
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.3.2 - 2026-12-13
+
+- The AppStream description now also passes the checks of older systems, such as Ubuntu 22.04.
+
 ## 1.3.1 - 2026-12-13
 
 - The AppImage can update itself: AppImageUpdate and app managers such as AppImageLauncher
