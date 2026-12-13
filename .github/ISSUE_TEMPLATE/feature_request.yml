@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea! For something you'd like to talk through first, a [discussion](https://github.com/NickLeStrange/worldkeeper/discussions/categories/ideas) works well too.
+        Thanks for the idea! For something you'd like to talk through first, a [discussion](https://github.com/NickLeStrange/overworldly/discussions/categories/ideas) works well too.
 
         The app runs the official, unmodified (vanilla) servers, so mods and plugins are out of scope.
   - type: textarea

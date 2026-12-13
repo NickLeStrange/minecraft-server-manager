@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Worldkeeper
-GenericName=Minecraft Server Manager
+Name=Overworldly
+GenericName=Minecraft Server Host
 Keywords=Minecraft;server;Java;Bedrock;
 Comment=Set up and manage vanilla Minecraft Java and Bedrock servers
 Exec=AppRun

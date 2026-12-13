@@ -309,7 +309,7 @@ class RemoteAccessDialog(Adw.Dialog):
 
     def _save_cert(self):
         """Save Caddy's root certificate where the owner chooses."""
-        fd = Gtk.FileDialog(title="Save the Portal's Certificate", initial_name="worldkeeper-portal.crt")
+        fd = Gtk.FileDialog(title="Save the Portal's Certificate", initial_name="overworldly-portal.crt")
 
         def done(dlg, res):
             """Copy it there."""

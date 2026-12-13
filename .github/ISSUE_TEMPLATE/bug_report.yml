@@ -5,9 +5,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report this! Please check the [existing issues](https://github.com/NickLeStrange/worldkeeper/issues) and the [troubleshooting page](https://github.com/NickLeStrange/worldkeeper/wiki/Troubleshooting) first.
+        Thanks for taking the time to report this! Please check the [existing issues](https://github.com/NickLeStrange/overworldly/issues) and the [troubleshooting page](https://github.com/NickLeStrange/overworldly/wiki/Troubleshooting) first.
 
-        **Security problem?** Don't report it here: follow the [security policy](https://github.com/NickLeStrange/worldkeeper/security/policy) instead.
+        **Security problem?** Don't report it here: follow the [security policy](https://github.com/NickLeStrange/overworldly/security/policy) instead.
   - type: textarea
     id: what
     attributes:

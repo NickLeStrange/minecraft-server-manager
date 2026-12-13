@@ -25,7 +25,7 @@ from html.parser import HTMLParser
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUIDE = os.path.join(ROOT, "docs", "index.html")
 IMAGES = os.path.join(ROOT, "docs", "img")
-REPO = "https://github.com/NickLeStrange/worldkeeper"
+REPO = "https://github.com/NickLeStrange/overworldly"
 
 # The guide's sections, in reading order: section id -> wiki page name (the file name, which
 # GitHub shows as the title, with dashes as spaces).

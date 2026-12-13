@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Worldkeeper Guide</title>
+<title>Overworldly Guide</title>
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <style>
 /* ------------------------------------------------------------------
@@ -206,7 +206,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
 
 <header class="hero">
   <img class="logo" src="img/icon.svg" alt="">
-  <h1>Worldkeeper Guide</h1>
+  <h1>Overworldly Guide</h1>
   <p>Everything you need to set up your own Minecraft server, invite friends, and add data packs and resource packs. No tech skills needed.</p>
 </header>
 
@@ -267,28 +267,18 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
     <!-- ============================================================ -->
     <section class="panel" id="install" data-title="📦 Installing the app">
       <h2><span class="emo">📦</span> Installing the app</h2>
-      <h3>The easy way: the AppImage</h3>
-      <p>The AppImage is a single file, <code>Worldkeeper-x86_64.AppImage</code>, that runs on any Linux desktop without installing anything else.</p>
+      <p>The AppImage is a single file, <code>Overworldly-x86_64.AppImage</code>, that runs on any Linux desktop without installing anything else.</p>
       <ol class="quest" data-key="install-appimage">
         <li><input type="checkbox" aria-label="done">Put the file somewhere it can stay, for example a folder called <b>Applications</b> in your Home folder.</li>
         <li><input type="checkbox" aria-label="done">Allow it to run: right-click it, choose <b>Properties</b> and turn on <b>Executable as Program</b> (or <b>Is executable</b>). Or, in a terminal:
-          <div class="cmd"><pre>chmod +x Worldkeeper-x86_64.AppImage</pre><button class="btn copy">Copy</button></div></li>
+          <div class="cmd"><pre>chmod +x Overworldly-x86_64.AppImage</pre><button class="btn copy">Copy</button></div></li>
         <li><input type="checkbox" aria-label="done">Double-click it to start the app.</li>
         <li><input type="checkbox" aria-label="done">Optional: to find the app in your list of apps, run this once in that folder:
-          <div class="cmd"><pre>./Worldkeeper-x86_64.AppImage --install</pre><button class="btn copy">Copy</button></div>
+          <div class="cmd"><pre>./Overworldly-x86_64.AppImage --install</pre><button class="btn copy">Copy</button></div>
           (<code>--uninstall</code> removes it from the list again. Your servers and worlds are never touched.)</li>
       </ol>
       <div class="callout warn"><b class="t">If it doesn't start</b>Start it from a terminal to see why. If the message mentions <b>FUSE</b>, install your system's FUSE package (<code>sudo apt install fuse3</code> on Ubuntu and Debian, <code>sudo dnf install fuse</code> on Fedora), or start it with <code>--appimage-extract-and-run</code> after its name, which works without FUSE.</div>
       <div class="callout tip"><b class="t">Java on other Linux systems</b>The app's <b>Install Java</b> button uses Ubuntu's and Debian's installer. On Fedora, Arch and others, install Java with your system's software app or package manager instead (for example <code>sudo dnf install java-25-openjdk-headless</code> on Fedora). The app tells you which version is needed.</div>
-      <h3>From the app's folder (Ubuntu)</h3>
-      <ol class="quest" data-key="install">
-        <li><input type="checkbox" aria-label="done">Put the app's folder somewhere it can stay, for example in your Home folder.</li>
-        <li><input type="checkbox" aria-label="done">Open the folder in the Files app, right-click an empty spot and choose <b>Open in Terminal</b>.</li>
-        <li><input type="checkbox" aria-label="done">Type this and press <kbd>Enter</kbd>:
-          <div class="cmd"><pre>./install.sh</pre><button class="btn copy">Copy</button></div></li>
-        <li><input type="checkbox" aria-label="done">Now find <b>Worldkeeper</b> in your list of apps (press the <kbd>Super</kbd> / Windows key and start typing its name).</li>
-      </ol>
-      <p>You can also start it without installing by running <code>python3 app.py</code> in that folder.</p>
       <div class="callout tip"><b class="t">Opening this guide</b>In the app, click the menu button <b>☰</b> (top right) and choose <b>User Guide</b>, or press <kbd>F1</kbd>. The Packs tab also has a <b>?</b> button that jumps straight to the pack help.</div>
     </section>
 
@@ -933,8 +923,8 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
 </div>
 
 <footer>
-  <div class="panel">Minecraft is a trademark of Mojang Synergies AB. Worldkeeper and this guide are not official Minecraft products, and are not approved by or associated with Mojang or Microsoft. Vanilla Tweaks and Bedrock Tweaks are independent fan websites.</div>
-  <div class="panel">Worldkeeper is free software: you can use it, read and change its code, and share it under the <a href="../LICENSE">GNU Affero General Public License, version 3 or later</a>. If you share a changed version, or let people use a changed web portal over a network, you must offer them its source code under the same license. The source code is on <a href="https://github.com/NickLeStrange/worldkeeper">GitHub</a>.</div>
+  <div class="panel">Minecraft is a trademark of Mojang Synergies AB. Overworldly and this guide are not official Minecraft products, and are not approved by or associated with Mojang or Microsoft. Vanilla Tweaks and Bedrock Tweaks are independent fan websites.</div>
+  <div class="panel">Overworldly is free software: you can use it, read and change its code, and share it under the <a href="../LICENSE">GNU Affero General Public License, version 3 or later</a>. If you share a changed version, or let people use a changed web portal over a network, you must offer them its source code under the same license. The source code is on <a href="https://github.com/NickLeStrange/overworldly">GitHub</a>.</div>
 </footer>
 
 <button class="btn top-btn" id="top" title="Back to top">▲ Top</button>

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-# Start script of the Worldkeeper AppImage.
+# Start script of the Overworldly AppImage.
 #
 # The AppImage carries its own Python, GTK 4 and libadwaita (from conda-forge) in usr/, so it
 # runs on any Linux desktop (GNOME, KDE, XFCE, Cinnamon, MATE…) without installing anything.
@@ -34,13 +34,13 @@ case "$1" in
     sed -e "s|^Exec=.*|Exec=\"$target\"|" -e "s|^Icon=.*|Icon=$APP_ID|" \
         "$HERE/$APP_ID.desktop" > "$apps/$APP_ID.desktop"
     command -v update-desktop-database >/dev/null && update-desktop-database "$apps" 2>/dev/null || true
-    echo "Added Worldkeeper to the application menu."
+    echo "Added Overworldly to the application menu."
     echo "If you move the AppImage, run it with --install again."
     exit 0 ;;
   --uninstall)
     rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_ID.desktop" \
           "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/$APP_ID.svg"
-    echo "Removed Worldkeeper from the application menu (your servers are untouched)."
+    echo "Removed Overworldly from the application menu (your servers are untouched)."
     exit 0 ;;
 esac
 

@@ -1,6 +1,6 @@
 # Security policy
 
-Worldkeeper runs servers on your computer, can set up a system service with your
+Overworldly runs servers on your computer, can set up a system service with your
 system password, and can open a web portal on your home network. We take its security seriously,
 and we're grateful to anyone who helps keep its users safe.
 
@@ -11,8 +11,8 @@ whether the problem is still there.
 
 | Version | Security fixes |
 |---|---|
-| 1.3.x (newest) | Yes |
-| 1.2.x and older | No: please update |
+| 1.4.x (newest) | Yes |
+| 1.3.x and older | No: please update |
 
 The version is shown in the app (☰ → About) and at the bottom of the web portal's menu. See
 [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
@@ -24,7 +24,7 @@ discussion.**
 
 Use GitHub's private vulnerability reporting: open the repository's **Security** tab and click
 **Report a vulnerability**, or go straight to
-<https://github.com/NickLeStrange/worldkeeper/security/advisories/new>. Only you and
+<https://github.com/NickLeStrange/overworldly/security/advisories/new>. Only you and
 the maintainer can see the report.
 
 Please include, as far as you can:

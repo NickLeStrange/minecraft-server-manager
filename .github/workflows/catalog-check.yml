@@ -34,7 +34,7 @@ env:
   # the catalogue's lint script and the AppImage project's excludelist, at fixed commits
   LINT_URL: https://raw.githubusercontent.com/AppImage/appimage.github.io/ab912b8feec48555b5ecb14211e2aced84aa294f/code/appdir-lint.sh
   EXCLUDELIST_URL: https://raw.githubusercontent.com/AppImage/AppImages/c6b215fdd8b3d4df8de5e78debbe34ebea454259/excludelist
-  APPIMAGE: Worldkeeper-x86_64.AppImage
+  APPIMAGE: Overworldly-x86_64.AppImage
 
 jobs:
   check:

@@ -38,7 +38,7 @@ class Metainfo(unittest.TestCase):
         r = self.root
         self.assertEqual(r.get("type"), "desktop-application")
         self.assertEqual(r.findtext("id"), "io.github.McServerManager")
-        self.assertEqual(r.findtext("name"), "Worldkeeper")
+        self.assertEqual(r.findtext("name"), "Overworldly")
         self.assertEqual(r.findtext("project_license"), "AGPL-3.0-or-later")
         self.assertEqual(r.find("launchable").text, "io.github.McServerManager.desktop")
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "packaging", r.find("launchable").text)))
@@ -104,7 +104,7 @@ class Build(unittest.TestCase):
         kind, owner, repo, tag, zsync = m.group(1).split("|")
         self.assertEqual((kind, tag), ("gh-releases-zsync", "latest"))
         self.assertEqual(f"https://github.com/{owner}/{repo}", version.SOURCE_URL)
-        self.assertEqual(zsync, "Worldkeeper-x86_64.AppImage.zsync")
+        self.assertEqual(zsync, "Overworldly-x86_64.AppImage.zsync")
         self.assertIn('-u "$UPDATE_INFO"', self.script)
 
     def test_release_uploads_zsync_and_checks(self):

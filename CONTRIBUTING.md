@@ -1,4 +1,4 @@
-# Contributing to Worldkeeper
+# Contributing to Overworldly
 
 Thanks for wanting to help! Bug reports, ideas, fixes to the guide and code are all welcome.
 This is a hobby project looked after by one maintainer, so replies can take a few days.
@@ -8,14 +8,14 @@ Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
 ## Ways to help
 
 - **Ask a question or share an idea:** start a
-  [discussion](https://github.com/NickLeStrange/worldkeeper/discussions). Ideas are
+  [discussion](https://github.com/NickLeStrange/overworldly/discussions). Ideas are
   easiest to talk through there before anyone writes code.
-- **Report a bug:** open an [issue](https://github.com/NickLeStrange/worldkeeper/issues/new/choose)
+- **Report a bug:** open an [issue](https://github.com/NickLeStrange/overworldly/issues/new/choose)
   with the **Bug report** form. Search the existing issues first, in case it's already known.
 - **Suggest a feature:** use the **Feature request** form, and say what you're trying to do, not
   only how. There may be an easier way.
 - **Improve the user guide:** it's [`docs/index.html`](docs/index.html). The
-  [wiki](https://github.com/NickLeStrange/worldkeeper/wiki) is built from it, so
+  [wiki](https://github.com/NickLeStrange/overworldly/wiki) is built from it, so
   change the guide, not the wiki.
 - **Fix something or add a feature:** see below. For anything bigger than a small fix, please
   open an issue or discussion first, so you don't spend time on something that can't be merged.
@@ -29,8 +29,8 @@ The app is Python 3 with GTK 4 and libadwaita, and runs from the repository on U
 newer (or another Linux with those installed):
 
 ```bash
-git clone https://github.com/NickLeStrange/worldkeeper.git
-cd worldkeeper
+git clone https://github.com/NickLeStrange/overworldly.git
+cd overworldly
 git config core.hooksPath tools/hooks   # the version check, see "Versions" below
 python3 app.py
 ```
@@ -95,6 +95,6 @@ pull request that AI helped.
 
 ## License
 
-Worldkeeper is free software under the
+Overworldly is free software under the
 [GNU Affero General Public License, version 3 or later](LICENSE). By sending a pull request, you
 agree that your contribution is licensed under the same terms.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-# Builds dist/Worldkeeper-x86_64.AppImage: one file that runs the app on any
+# Builds dist/Overworldly-x86_64.AppImage: one file that runs the app on any
 # x86-64 Linux desktop, with no Python, GTK or libadwaita needed on the computer.
 #
 # How: conda-forge's Python, PyGObject, GTK 4 and libadwaita are installed into AppDir/usr
@@ -118,12 +118,12 @@ echo ">> Checking"
 
 # ---- 6. pack -----------------------------------------------------------------------------
 echo ">> Packing"
-out="$OUT/Worldkeeper-x86_64.AppImage"
+out="$OUT/Overworldly-x86_64.AppImage"
 rm -f "$out"
 # --appimage-extract-and-run: run appimagetool without needing FUSE on the build computer
 # -u: where AppImageUpdate and app managers find newer versions: the .zsync file each release
 # has, which appimagetool writes into the folder it runs in (so it runs in dist/)
-UPDATE_INFO="gh-releases-zsync|NickLeStrange|worldkeeper|latest|Worldkeeper-x86_64.AppImage.zsync"
+UPDATE_INFO="gh-releases-zsync|NickLeStrange|overworldly|latest|Overworldly-x86_64.AppImage.zsync"
 rm -f "$out.zsync"
 (cd "$OUT" && "$CACHE/appimagetool" --appimage-extract-and-run --no-appstream -u "$UPDATE_INFO" "$APPDIR" "$out")
 echo

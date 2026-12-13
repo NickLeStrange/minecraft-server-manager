@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2026 NickLeStrange */
-/* Worldkeeper: the web portal.
+/* Overworldly: the web portal.
  *
  * One page. It signs in (password, then the authenticator app's code), opens the live event
  * stream (/api/events: a snapshot first, then every change as it happens) and runs actions with
@@ -348,7 +348,7 @@ function codeForm(title, intro, path, extra) {
 }
 
 function showCode() {
-  codeForm("Authenticator code", "Open the authenticator app on your phone and type the code it shows for Worldkeeper (or for Minecraft Server Manager, if you added it before the app was renamed).",
+  codeForm("Authenticator code", "Open the authenticator app on your phone and type the code it shows for this portal (it may be listed under an earlier name of the app).",
            "/api/login/code");
 }
 

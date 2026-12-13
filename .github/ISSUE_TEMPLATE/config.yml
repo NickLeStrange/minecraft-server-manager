@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question or help with setting up
-    url: https://github.com/NickLeStrange/worldkeeper/discussions/categories/q-a
+    url: https://github.com/NickLeStrange/overworldly/discussions/categories/q-a
     about: Ask in the discussions, where others can help and find the answer later.
   - name: User guide
-    url: https://github.com/NickLeStrange/worldkeeper/wiki
+    url: https://github.com/NickLeStrange/overworldly/wiki
     about: How to set up servers, invite friends, add packs and use the web portal.
   - name: Report a security problem
-    url: https://github.com/NickLeStrange/worldkeeper/security/policy
+    url: https://github.com/NickLeStrange/overworldly/security/policy
     about: Please report security problems privately, never in a public issue.

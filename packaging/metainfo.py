@@ -78,14 +78,14 @@ def build():
   <id>{APP_ID}</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>{version.LICENSE_SPDX}</project_license>
-  <name>Worldkeeper</name>
+  <name>Overworldly</name>
   <summary>Run your own Minecraft servers at home</summary>
   <developer id="io.github.nicklestrange">
     <name>NickLeStrange</name>
   </developer>
   <description>
     <p>
-      Worldkeeper sets up and runs the official Minecraft servers, for Java Edition and Bedrock
+      Overworldly sets up and runs the official Minecraft servers, for Java Edition and Bedrock
       Edition, without typing commands. Pick an edition and a version, and it downloads the
       server from Mojang and gets it ready.
     </p>
@@ -99,7 +99,7 @@ def build():
       <li>Optionally, a web portal for looking after the servers from any phone or computer at home, with sign-in by password and authenticator app</li>
     </ul>
     <p>
-      Worldkeeper is not an official Minecraft product, and is not approved by or associated
+      Overworldly is not an official Minecraft product, and is not approved by or associated
       with Mojang or Microsoft.
     </p>
   </description>

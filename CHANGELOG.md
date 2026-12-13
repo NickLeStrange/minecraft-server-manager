@@ -1,8 +1,25 @@
 # Changelog
 
-Every version of Worldkeeper (called Minecraft Server Manager before 1.3.0), newest first. Versions are MAJOR.MINOR.PATCH:
+Every version of Overworldly (called Worldkeeper in 1.3, and Minecraft Server Manager before
+that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
+
+## 1.4.0 - 2026-12-13
+
+- The app is now called **Overworldly**, because the name Worldkeeper was already taken. The app,
+  the web portal, the user guide and the AppImage (`Overworldly-x86_64.AppImage`) all use the new
+  name, and the project's GitHub page has moved to the new name (the old address still leads
+  there). Your servers, worlds, settings and web portal are not affected.
+- If you use the AppImage 1.3.1 to 1.3.3, download 1.4.0 once by hand: those versions look for
+  updates under the old file name. From 1.4.0 on, updates are found again.
+- Your authenticator app may still list the web portal's code under the old name. The code is
+  the same, so there's nothing to change.
+- The portal's Caddy settings file and firewall rules are now labelled with the app's ID instead
+  of its name, so a future rename can't affect them. Labels from older versions are still
+  recognised, and are replaced the next time the portal is updated or turned on.
+- The user guide now explains only the AppImage. Running the app from its source folder is
+  described in the README.
 
 ## 1.3.3 - 2026-12-13
 
