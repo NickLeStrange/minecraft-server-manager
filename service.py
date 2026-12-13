@@ -421,7 +421,10 @@ def _log_to_file():
 
 
 def main():
-    """Start the service."""
+    """Start the service (--check: only show that it can start, for the set-up)."""
+    if "--check" in sys.argv:
+        print("service ok", CODE_ID, flush=True)
+        return 0
     if "--foreground" not in sys.argv and not SYSTEM:
         _log_to_file()
     print(time.strftime("%Y-%m-%d %H:%M:%S"), flush=True)

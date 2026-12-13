@@ -61,6 +61,9 @@ CADDY_KEY_URL = "https://dl.cloudsmith.io/public/caddy/stable/gpg.key"
 CADDY_FPR = "65760C51EDEA2017CEA2CA15155B6D79CA56EA34"
 CADDY_KEYRING = "/usr/share/keyrings/caddy-stable-archive-keyring.gpg"
 CADDY_LIST = "/etc/apt/sources.list.d/caddy-stable.list"
+# Caddy's repository must win over other copies of Caddy (Ubuntu Pro ranks its own older one higher)
+CADDY_PIN = "/etc/apt/preferences.d/caddy-stable"
+CADDY_ORIGIN = "dl.cloudsmith.io"
 CADDY_REPO = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
 CADDY_SITE_DIR = "/etc/caddy/mc-server-manager"
 
@@ -261,15 +264,19 @@ def install_release(kind, source):
             os.symlink("usr/share/mc-server-manager", os.path.join(root, "app"))
         rid = code_id(app)
         with open(os.path.join(root, "run-service"), "w") as f:
-            f.write("#!/bin/sh\n# Started by systemd as the mcserver user.\n" + run_cmd + "\n")
+            f.write("#!/bin/sh\n# Started by systemd as the mcserver user.\n" + run_cmd + ' "$@"\n')
         os.chmod(os.path.join(root, "run-service"), 0o755)
-        # root owns everything; nobody else may change it
+        # root owns everything and nobody else may change it, but everyone may read it (an
+        # AppImage unpacks with folders only their owner can open); programs stay programs
         for dirpath, dirs, files in os.walk(root):
             for n in dirs + files:
                 p = os.path.join(dirpath, n)
                 os.lchown(p, 0, 0)
-                if not os.path.islink(p):
-                    os.chmod(p, os.lstat(p).st_mode & ~0o022)
+                st = os.lstat(p)
+                if stat.S_ISDIR(st.st_mode):
+                    os.chmod(p, 0o755)
+                elif stat.S_ISREG(st.st_mode):
+                    os.chmod(p, 0o755 if st.st_mode & 0o100 else 0o644)
         os.chown(root, 0, 0)
         os.chmod(root, 0o755)
         dest = os.path.join(OPT, "releases", rid)
@@ -367,6 +374,17 @@ WantedBy=multi-user.target
 """
 
 
+def check_runs(rid):
+    """Make sure the mcserver user can actually run the installed code (Fail otherwise)."""
+    p = subprocess.run(["runuser", "-u", SYSTEM_USER, "--", f"{OPT}/releases/{rid}/run-service", "--check"],
+                       capture_output=True, text=True, timeout=120, cwd="/")
+    if p.returncode != 0 or "service ok" not in p.stdout:
+        for line in (p.stdout + p.stderr).splitlines()[-15:]:
+            say("    " + line)
+        raise Fail(f"The {SYSTEM_USER} user can't run the installed code (see above).")
+    say(f"  Checked: {SYSTEM_USER} can run it.")
+
+
 def write_system_files():
     """The polkit rule and the systemd service."""
     os.makedirs(os.path.dirname(POLICY_FILE), exist_ok=True)
@@ -443,8 +461,10 @@ def move_servers(owner_pw, sys_pw, items):
 def install_caddy():
     """Add Caddy's official apt repository (its key's fingerprint checked) and install Caddy,
     switched off until the portal is turned on. Returns True if Caddy was already installed
-    (then it is left as it was)."""
-    if shutil.which("caddy"):
+    (then it is left as it was). A Caddy installed by an earlier try of this set-up counts as
+    not installed before."""
+    ours = os.path.exists(CADDY_LIST) or os.path.exists("/etc/caddy/Caddyfile.before-mc-server-manager")
+    if shutil.which("caddy") and not ours:
         say("  Caddy is already installed; it is left as it is.")
         return True
     if not shutil.which("apt-get"):
@@ -473,12 +493,23 @@ def install_caddy():
         f.write(f"# Caddy web server (added by Minecraft Server Manager)\n"
                 f"deb [signed-by={CADDY_KEYRING}] {CADDY_REPO}\n")
     os.chmod(CADDY_LIST, 0o644)
+    with open(CADDY_PIN, "w") as f:
+        f.write("# Caddy from its own repository (added by Minecraft Server Manager), ahead of older copies.\n"
+                f"Package: caddy\nPin: origin {CADDY_ORIGIN}\nPin-Priority: 600\n")
+    os.chmod(CADDY_PIN, 0o644)
     try:
         run(["apt-get", "update", "-o", f"Dir::Etc::sourcelist={CADDY_LIST}", "-o", "Dir::Etc::sourceparts=-",
              "-o", "APT::Get::List-Cleanup=0"])
         run(["apt-get", "install", "-y", "caddy"], env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+        pol = subprocess.run(["apt-cache", "policy", "caddy"], capture_output=True, text=True).stdout
+        installed = next((l.split(":", 1)[1].strip() for l in pol.splitlines() if l.strip().startswith("Installed:")), "")
+        lines = pol.splitlines()
+        mine = next((i for i, l in enumerate(lines) if l.strip().startswith("*** ")), None)
+        if mine is None or CADDY_ORIGIN not in "".join(lines[mine + 1:mine + 3]):
+            raise Fail(f"Caddy {installed} was installed, but not from Caddy's own repository.")
+        say(f"  Caddy {installed} installed from Caddy's own repository.")
     except Fail:
-        for f in (CADDY_LIST, CADDY_KEYRING):
+        for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN):
             if os.path.exists(f):
                 os.remove(f)
         raise
@@ -568,6 +599,7 @@ def cmd_install(args):
 
     say(f"STEP 3/{steps}: Installing the app's code in {OPT}")
     rid = install_release(args.kind, args.source)
+    check_runs(rid)
 
     say(f"STEP 4/{steps}: Writing the service, the password rule and the settings")
     os.makedirs(ETC, exist_ok=True)
@@ -635,6 +667,7 @@ def cmd_update(args):
     info = installed_by(owner())
     say("STEP 1/2: Installing the new version")
     rid = install_release(args.kind, args.source)
+    check_runs(rid)
     info.update(release=rid, kind=args.kind)
     write_json(INSTALL_FILE, info, 0o644)
     write_system_files()
@@ -696,7 +729,7 @@ def cmd_uninstall(_args):
     say(f"STEP 3/{steps}: Removing Caddy and the portal's web settings")
     if info.get("caddy_preinstalled") is False and shutil.which("apt-get"):
         run(["apt-get", "remove", "-y", "caddy"], check=False, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
-        for f in (CADDY_LIST, CADDY_KEYRING):
+        for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN):
             if os.path.exists(f):
                 os.remove(f)
         orig = "/etc/caddy/Caddyfile.before-mc-server-manager"
