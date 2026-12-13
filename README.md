@@ -12,7 +12,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Python](https://img.shields.io/badge/Python-3-3776ab?logo=python&logoColor=white)
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -92,6 +92,9 @@ is recorded in an activity log. Claude has also reviewed the whole app looking o
 problems, and every problem found was fixed. Automated security tests
 ([`tests/test_security.py`](tests/test_security.py)) check these protections every time the tests
 are run.
+
+**Found a security problem?** Please report it privately, as described in
+[SECURITY.md](SECURITY.md), and never in a public issue.
 
 ## Get it running
 
