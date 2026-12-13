@@ -844,7 +844,7 @@ class Handler(BaseHTTPRequestHandler):
             on_main(hello)
             if not box.get("ok"):
                 raise Reject(401, str(box.get("v")))
-            snap = dict(box["v"], ev="snapshot", account=self._account(ws))
+            snap = dict(box["v"], ev="snapshot", account=self._account(ws), portal_version=static_version())
             self.send_response(200)
             for k, v in HEADERS.items():
                 self.send_header(k, v)

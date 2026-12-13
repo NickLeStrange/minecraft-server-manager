@@ -1059,6 +1059,70 @@ class Host:
         c.info(f"Data pack {item['name']} removed.")
         return "none"
 
+    @action("packs.remove_many", "packs")
+    def _packs_remove_many(self, c, p, _ctx):
+        """Remove several packs at once (to the trash): kind "datapack" or "rp" with names, or
+        "bedrock" with uuids. Data packs are reloaded once at the end. Returns {"removed": [names],
+        "problems": [text], "applies": how a data pack change applies, or None}."""
+        self._busy_guard(c)
+        kind = _choice(p, "kind", ("datapack", "rp", "bedrock"))
+        ids = p.get("names") if kind != "bedrock" else p.get("uuids")
+        if not isinstance(ids, list) or not ids or len(ids) > 1000 or not all(isinstance(x, str) for x in ids):
+            raise ActionError("Choose the packs to remove.")
+        removed, problems, any_on = [], [], False
+        if kind == "datapack":
+            items = {d["name"]: d for d in c.packs.list_datapacks()}
+            for n in dict.fromkeys(ids):
+                item = items.get(n)
+                if item is None:
+                    problems.append(f"{n}: isn't there any more.")
+                    continue
+                try:
+                    packs.remove_path(item["path"])
+                except OSError as e:
+                    problems.append(f"{n}: couldn't be removed ({e}).")
+                    continue
+                c.packs.set_forced("data/" + n, False)
+                removed.append(n)
+                any_on = any_on or item["enabled"]
+        elif kind == "rp":
+            items = {r["name"]: r for r in c.packs.list_java_rps()}
+            for n in dict.fromkeys(ids):
+                item = items.get(n)
+                if item is None:
+                    problems.append(f"{n}: isn't there any more.")
+                    continue
+                try:
+                    packs.remove_path(item["path"])
+                except OSError as e:
+                    problems.append(f"{n}: couldn't be removed ({e}).")
+                    continue
+                if item["active"]:
+                    c.cfg["rp_active"] = ""
+                removed.append(n)
+        else:
+            recs = {r["uuid"]: r for r in c.packs.bedrock_packs()}
+            for u in dict.fromkeys(ids):
+                rec = recs.get(u)
+                if rec is None:
+                    problems.append("A pack isn't there any more.")
+                    continue
+                try:
+                    c.packs.remove_bedrock(u)
+                except (OSError, packs.PackError) as e:
+                    problems.append(f"{rec['name']}: couldn't be removed ({e}).")
+                    continue
+                removed.append(rec["name"])
+        self.save()
+        what = {"datapack": "data pack", "rp": "resource pack", "bedrock": "pack"}[kind]
+        msg = f"Removed {len(removed)} {what}{'' if len(removed) == 1 else 's'}"
+        applies = None
+        if kind == "datapack" and any_on:
+            applies = self._datapacks_changed(c, msg + ": " + ", ".join(removed))
+        elif removed:
+            c.info(msg + ": " + ", ".join(removed) + ".")
+        return {"removed": removed, "problems": problems, "applies": applies}
+
     @action("packs.rp.active", "packs")
     def _rp_active(self, c, p, _ctx):
         """Choose the resource pack sent to Java players ("" = none)."""

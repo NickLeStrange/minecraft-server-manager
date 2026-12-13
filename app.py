@@ -1410,6 +1410,94 @@ class PacksView(Gtk.Box):
         r.add_css_class("dim-label")
         return r
 
+    def _bulk_button(self, kind, title, items, key):
+        """The "Remove Several…" button above a list of packs (kind: "datapack", "rp" or
+        "bedrock"; key(item) is what packs.remove_many needs: its name, or its uuid)."""
+        b = Gtk.Button(label="Remove Several…", valign=Gtk.Align.CENTER, sensitive=len(items) > 1,
+                       tooltip_text="Choose several packs to remove at once")
+        b.add_css_class("flat")
+        b.connect("clicked", lambda *_: self._bulk_dialog(kind, title, items, key))
+        return b
+
+    def _bulk_dialog(self, kind, title, items, key):
+        """Choose packs to remove together. Those made for another Minecraft version are ticked
+        to begin with."""
+        if not self._guard():
+            return
+        d = Adw.AlertDialog.new(f"Remove {title}", "Tick the packs to remove. They're moved to the trash.")
+        checks = {}
+        lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        lb.add_css_class("boxed-list")
+        for it in items:
+            cb = Gtk.CheckButton(active=bool(it.get("warning")), valign=Gtk.Align.CENTER)
+            row = Adw.ActionRow(title=it["name"], subtitle="⚠ Made for another Minecraft version" if it.get("warning") else "")
+            row.set_use_markup(False)
+            row.add_prefix(cb)
+            row.set_activatable_widget(cb)
+            lb.append(row)
+            checks[key(it)] = cb
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True,
+                                    max_content_height=380, child=lb)
+        picks = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_bottom=8)
+
+        def select(want):
+            """Tick the packs want(item) says, untick the rest."""
+            for it in items:
+                checks[key(it)].set_active(want(it))
+        if any(it.get("warning") for it in items):
+            picks.append(self._small_btn("Made for Another Version", lambda: select(lambda it: bool(it.get("warning")))))
+        picks.append(self._small_btn("All", lambda: select(lambda it: True)))
+        picks.append(self._small_btn("None", lambda: select(lambda it: False)))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(picks)
+        box.append(scroll)
+        d.set_extra_child(box)
+        d.add_response("cancel", "Cancel")
+        d.add_response("remove", "Remove")
+        d.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        d.set_default_response("cancel")
+        d.set_close_response("cancel")
+
+        def update(*_):
+            """The Remove button says how many, and only works with at least one ticked."""
+            n = sum(cb.get_active() for cb in checks.values())
+            d.set_response_label("remove", f"Remove {n}" if n else "Remove")
+            d.set_response_enabled("remove", n > 0)
+        for cb in checks.values():
+            cb.connect("toggled", update)
+        update()
+        d.connect("response", lambda _d, r: r == "remove" and self._remove_many(
+            kind, [k for k, cb in checks.items() if cb.get_active()]))
+        d.present(self.win)
+
+    @staticmethod
+    def _small_btn(label, cb):
+        """A small flat button for the pack chooser."""
+        b = Gtk.Button(label=label)
+        b.add_css_class("pill")
+        b.add_css_class("small")
+        b.connect("clicked", lambda *_: cb())
+        return b
+
+    def _remove_many(self, kind, keys):
+        """Remove the chosen packs together (one data pack reload at the end)."""
+        if not keys or not self._guard():
+            return
+        params = {"kind": kind, "uuids" if kind == "bedrock" else "names": keys}
+        r = self._do("packs.remove_many", params)
+        if not r:
+            return
+        n = len(r["removed"])
+        msg = f"Removed {n} pack{'' if n == 1 else 's'}"
+        if r.get("applies"):
+            self._datapacks_toast(msg, r["applies"])
+        elif kind == "bedrock" and n:
+            self._applied_at_start(msg)
+        else:
+            self.win.toast(msg + ".")
+        if r.get("problems"):
+            self.win.toast(" ".join(r["problems"])[:300])
+
     def _add_pack(self, group, row, warning):
         """Add a pack's row to the group, with its warning (made for another Minecraft version)
         on a row of its own right underneath."""
@@ -1457,6 +1545,7 @@ class PacksView(Gtk.Box):
                         "(the app runs /reload); otherwise at the next start. Packs that change world "
                         "generation only affect new worlds and chunks nobody has visited yet.")
         items = d["datapacks"]
+        g.set_header_suffix(self._bulk_button("datapack", "Data Packs", items, lambda it: it["name"]))
         if not items:
             g.add(self._empty_row("No data packs yet"))
         for it in items:
@@ -1474,6 +1563,7 @@ class PacksView(Gtk.Box):
                         "when they join, and only one pack. Pick the pack to send. "
                         "This takes effect the next time the server starts.")
         rps = d["rps"]
+        g.set_header_suffix(self._bulk_button("rp", "Resource Packs", rps, lambda it: it["name"]))
         none_btn = Gtk.CheckButton(active=not any(r["active"] for r in rps), valign=Gtk.Align.CENTER)
         none_row = Adw.ActionRow(title="No resource pack", subtitle="Players use their own packs.")
         none_row.add_prefix(none_btn)
@@ -1557,6 +1647,7 @@ class PacksView(Gtk.Box):
                  "sends them to players when they join. Restart the server to apply changes.")):
             g = Adw.PreferencesGroup(title=title, description=desc)
             items = self.data["behavior" if kind == packs.BEHAVIOR else "resource"]
+            g.set_header_suffix(self._bulk_button("bedrock", title.title(), items, lambda it: it["uuid"]))
             if not items:
                 g.add(self._empty_row(f"No {title.lower()} yet"))
             for it in items:

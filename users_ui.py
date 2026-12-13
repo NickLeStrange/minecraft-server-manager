@@ -52,7 +52,8 @@ ACTION_TEXT = {
     "server.send": "Sent a command", "server.cfg.set": "Changed a setting", "server.props.save": "Changed server.properties",
     "server.update": "Updated the server software", "packs.datapack.set": "Turned a data pack on or off",
     "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack",
-    "packs.rp.remove": "Removed a resource pack", "packs.bedrock.set": "Turned an add-on on or off",
+    "packs.rp.remove": "Removed a resource pack", "packs.remove_many": "Removed several packs",
+    "packs.bedrock.set": "Turned an add-on on or off",
     "packs.bedrock.remove": "Removed an add-on", "packs.import": "Added packs",
     "backups.create": "Made a backup", "backups.delete": "Deleted a backup", "backups.restore": "Restored a backup",
     "schedule.set": "Changed a schedule", "schedule.send_message": "Sent a message", "schedule.countdown":

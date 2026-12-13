@@ -10,6 +10,12 @@
  */
 "use strict";
 
+// This page's version (the ?v= the portal put on the script's address). After the app is
+// updated the portal's version changes, and an open page loads itself again (see onEvent).
+const PAGE_VERSION = (() => {
+  try { return new URL(document.currentScript.src).searchParams.get("v") || ""; } catch (e) { return ""; }
+})();
+
 // ---------------------------------------------------------------------------
 // Small helpers
 // ---------------------------------------------------------------------------
@@ -186,6 +192,13 @@ const MAX_LOG = 2000;
 function onEvent(ev) {
   switch (ev.ev) {
     case "snapshot": {
+      // an older page (opened before an update): load the new one, once per version
+      if (ev.portal_version && PAGE_VERSION && ev.portal_version !== PAGE_VERSION
+          && sessionStorage.getItem("mcsm_reloaded") !== ev.portal_version) {
+        sessionStorage.setItem("mcsm_reloaded", ev.portal_version);
+        location.reload();
+        return;
+      }
       S.account = ev.account;
       S.consts = ev.consts;
       S.templates = ev.templates;
@@ -745,8 +758,10 @@ async function tabPacks(body) {
   const edit = can("packs", id);
   const out = [uploadBox(id, s.cfg.type)];
   if (s.cfg.type === "java") {
-    out.push(h("h3", {}, "Data packs"), p.datapacks.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
-      p.datapacks.map(d => h("tr", {}, h("td", {}, h("b", {}, d.name), d.desc ? h("div", {class: "hint"}, d.desc) : null, packWarning(d.warning, d.enabled, d.forced)),
+    const dpSel = bulk(id, "datapack", p.datapacks, d => d.name, body);
+    out.push(h("h3", {}, "Data packs"), edit && p.datapacks.length ? dpSel.bar : null,
+      p.datapacks.length ? h("table", {}, h("tr", {}, edit ? h("th", {}, "") : null, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
+      p.datapacks.map(d => h("tr", {}, edit ? h("td", {}, dpSel.box(d)) : null, h("td", {}, h("b", {}, d.name), d.desc ? h("div", {class: "hint"}, d.desc) : null, packWarning(d.warning, d.enabled, d.forced)),
         h("td", {}, h("input", {type: "checkbox", checked: d.enabled, disabled: !edit, "aria-label": `${d.name} on`,
           onchange: e => act("packs.datapack.set", {server: id, name: d.name, on: e.target.checked}).then(r => r !== undefined && (toast(applyText(r)), tabPacks(body)))})),
         h("td", {}, edit ? h("button", {class: "btn small danger", onclick: async () => {
@@ -754,11 +769,12 @@ async function tabPacks(body) {
             act("packs.datapack.remove", {server: id, name: d.name}, "Removed.").then(() => tabPacks(body));
         }}, "Remove") : null))))
       : h("p", {class: "hint"}, "No data packs yet."));
-    out.push(h("h3", {}, "Resource pack for players"),
-      p.rps.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "Sent to players"), h("th", {}, "")),
-        h("tr", {}, h("td", {}, h("i", {}, "None")), h("td", {}, h("input", {type: "radio", name: "rp", checked: !s.cfg.rp_active, disabled: !edit,
+    const rpSel = bulk(id, "rp", p.rps, r => r.name, body);
+    out.push(h("h3", {}, "Resource pack for players"), edit && p.rps.length ? rpSel.bar : null,
+      p.rps.length ? h("table", {}, h("tr", {}, edit ? h("th", {}, "") : null, h("th", {}, "Pack"), h("th", {}, "Sent to players"), h("th", {}, "")),
+        h("tr", {}, edit ? h("td", {}) : null, h("td", {}, h("i", {}, "None")), h("td", {}, h("input", {type: "radio", name: "rp", checked: !s.cfg.rp_active, disabled: !edit,
           onchange: () => act("packs.rp.active", {server: id, name: ""}, "No resource pack is sent.")})), h("td", {})),
-        p.rps.map(r => h("tr", {}, h("td", {}, h("b", {}, r.name), r.desc ? h("div", {class: "hint"}, r.desc) : null, h("div", {class: "hint"}, fmtBytes(r.size)),
+        p.rps.map(r => h("tr", {}, edit ? h("td", {}, rpSel.box(r)) : null, h("td", {}, h("b", {}, r.name), r.desc ? h("div", {class: "hint"}, r.desc) : null, h("div", {class: "hint"}, fmtBytes(r.size)),
             r.warning ? h("div", {class: "pack-warning", role: "note"}, "⚠ " + r.warning + " Players are told it may not work; you can still send it.") : null),
           h("td", {}, h("input", {type: "radio", name: "rp", checked: r.active, disabled: !edit, "aria-label": `Send ${r.name}`,
             onchange: () => act("packs.rp.active", {server: id, name: r.name}, `${r.name} will be sent to players.`)})),
@@ -771,8 +787,10 @@ async function tabPacks(body) {
   } else {
     for (const [kind, label] of [["behavior", "Behavior packs"], ["resource", "Resource packs"]]) {
       const list = p[kind];
-      out.push(h("h3", {}, label), list.length ? h("table", {}, h("tr", {}, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
-        list.map(b => h("tr", {}, h("td", {}, h("b", {}, b.name), b.missing ? h("div", {class: "error"}, "Its files are missing") : null, packWarning(b.warning, b.enabled, b.forced)),
+      const sel = bulk(id, "bedrock", list, b => b.uuid, body);
+      out.push(h("h3", {}, label), edit && list.length ? sel.bar : null,
+        list.length ? h("table", {}, h("tr", {}, edit ? h("th", {}, "") : null, h("th", {}, "Pack"), h("th", {}, "On"), h("th", {}, "")),
+        list.map(b => h("tr", {}, edit ? h("td", {}, sel.box(b)) : null, h("td", {}, h("b", {}, b.name), b.missing ? h("div", {class: "error"}, "Its files are missing") : null, packWarning(b.warning, b.enabled, b.forced)),
           h("td", {}, h("input", {type: "checkbox", checked: b.enabled, disabled: !edit, "aria-label": `${b.name} on`,
             onchange: e => act("packs.bedrock.set", {server: id, uuid: b.uuid, on: e.target.checked}, "Saved. It applies when the server next starts.")})),
           h("td", {}, edit ? h("button", {class: "btn small danger", onclick: async () => {
@@ -783,6 +801,49 @@ async function tabPacks(body) {
     }
   }
   body.replaceChildren(...out);
+}
+
+/** Choosing several packs of one list to remove together: bar (the buttons above the list)
+ * and box(item) (the tick box for a pack's row). kind: "datapack", "rp" or "bedrock". */
+function bulk(id, kind, items, key, body) {
+  const chosen = new Set();
+  const boxes = new Map();
+  const update = () => {
+    remove.disabled = !chosen.size;
+    remove.textContent = chosen.size ? `Remove ${chosen.size} Selected` : "Remove Selected";
+  };
+  const remove = h("button", {class: "btn small danger", disabled: true, onclick: async () => {
+    const n = chosen.size;
+    if (!await confirmBox(`Remove ${n} pack${n === 1 ? "" : "s"}?`, "They're moved to the trash on the server's computer.", "Remove", true)) return;
+    const keys = [...chosen];
+    const r = await act("packs.remove_many", Object.assign({server: id, kind}, kind === "bedrock" ? {uuids: keys} : {names: keys}));
+    if (r === undefined) return;
+    toast(`Removed ${r.removed.length} pack${r.removed.length === 1 ? "" : "s"}.` + (r.applies ? " " + applyText(r.applies) : ""));
+    for (const msg of r.problems || []) toast(msg, true);
+    tabPacks(body);
+  }}, "Remove Selected");
+  const select = want => {
+    for (const it of items) {
+      const k = key(it), on = want(it);
+      boxes.get(k).checked = on;
+      if (on) chosen.add(k); else chosen.delete(k);
+    }
+    update();
+  };
+  const bar = h("div", {class: "row"},
+    items.some(it => it.warning) ? h("button", {class: "btn small", onclick: () => select(it => !!it.warning)}, "Select Made for Another Version") : null,
+    h("button", {class: "btn small", onclick: () => select(() => true)}, "Select All"),
+    h("button", {class: "btn small", onclick: () => select(() => false)}, "Select None"), remove);
+  const box = it => {
+    const k = key(it);
+    const cb = h("input", {type: "checkbox", "aria-label": `Select ${it.name}`, onchange: e => {
+      if (e.target.checked) chosen.add(k); else chosen.delete(k);
+      update();
+    }});
+    boxes.set(k, cb);
+    return cb;
+  };
+  return {bar, box};
 }
 
 /** The warning under a pack made for another Minecraft version (as packs.warning_note words it). */
@@ -1205,7 +1266,7 @@ const ACTION_TEXT = {
   "server.start": "Started", "server.stop": "Stopped", "server.restart": "Restarted", "server.kill": "Force killed",
   "server.send": "Sent a command", "server.cfg.set": "Changed a setting", "server.props.save": "Changed server.properties",
   "server.update": "Updated the server software", "packs.import": "Added packs", "packs.datapack.set": "Turned a data pack on or off",
-  "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack", "packs.rp.remove": "Removed a resource pack",
+  "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack", "packs.rp.remove": "Removed a resource pack", "packs.remove_many": "Removed several packs",
   "packs.bedrock.set": "Turned an add-on on or off", "packs.bedrock.remove": "Removed an add-on",
   "backups.create": "Made a backup", "backups.delete": "Deleted a backup", "backups.restore": "Restored a backup",
   "schedule.set": "Changed a schedule", "schedule.send_message": "Sent a message", "schedule.countdown": "Started a restart countdown",

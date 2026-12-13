@@ -232,5 +232,73 @@ class BedrockServer(unittest.TestCase):
         self.assertFalse(self.cfg["bedrock_packs"][0]["enabled"])
 
 
+class RemoveMany(unittest.TestCase):
+    """packs.remove_many, through the action layer (the desktop owner's session), with the app's
+    settings file in a temporary folder."""
+
+    def setUp(self):
+        import actions
+        self.actions = actions
+        self.d = tempfile.mkdtemp()
+        self.saved = (core.CONFIG_DIR, core.CONFIG_FILE)
+        core.CONFIG_DIR = os.path.join(self.d, "config")
+        core.CONFIG_FILE = os.path.join(core.CONFIG_DIR, "servers.json")
+        self.srv = os.path.join(self.d, "srv")
+        dp = os.path.join(self.srv, "world", "datapacks")
+        os.makedirs(dp)
+        os.makedirs(os.path.join(self.srv, "resourcepacks"))
+        server_jar(os.path.join(self.srv, "server.jar"), {"resource_major": 104, "resource_minor": 0,
+                                                           "data_major": 129, "data_minor": 0})
+        for n in ("a.zip", "b.zip", "keep.zip"):
+            data_pack(os.path.join(dp, n), n[:-4], pack_format=48)
+        for n in ("r1.zip", "r2.zip"):
+            with zipfile.ZipFile(os.path.join(self.srv, "resourcepacks", n), "w") as z:
+                z.writestr("pack.mcmeta", json.dumps({"pack": {"description": n, "pack_format": 34}}))
+        cfg = core.new_server_cfg("t1", "Test", "java", self.srv)
+        cfg["rp_active"] = "r1.zip"
+        cfg["packs_forced"] = ["data/a.zip"]
+        os.makedirs(core.CONFIG_DIR)
+        with open(core.CONFIG_FILE, "w") as f:
+            json.dump({"servers": [cfg], "templates": []}, f)
+        self.host = actions.Host(lambda ev: None)
+        self.owner = actions.owner_session()
+
+    def tearDown(self):
+        core.CONFIG_DIR, core.CONFIG_FILE = self.saved
+        shutil.rmtree(self.d)
+
+    def call(self, name, params):
+        out = {}
+        self.host.call(self.owner, name, dict(params, server="t1"), lambda ok, v: out.update(ok=ok, v=v), None)
+        return out
+
+    def test_data_packs(self):
+        r = self.call("packs.remove_many", {"kind": "datapack", "names": ["a.zip", "b.zip", "gone.zip"]})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["v"]["removed"], ["a.zip", "b.zip"])
+        self.assertEqual(len(r["v"]["problems"]), 1)
+        self.assertEqual(r["v"]["applies"], "start", "the server is stopped: applies when it starts")
+        left = [d["name"] for d in self.host.ctrls["t1"].packs.list_datapacks()]
+        self.assertEqual(left, ["keep.zip"])
+        self.assertNotIn("packs_forced", self.host.ctrls["t1"].cfg, "a removed pack's choice is forgotten")
+
+    def test_resource_packs(self):
+        r = self.call("packs.remove_many", {"kind": "rp", "names": ["r1.zip"]})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.host.ctrls["t1"].cfg["rp_active"], "", "the removed pack is no longer sent")
+        self.assertEqual([x["name"] for x in self.host.ctrls["t1"].packs.list_java_rps()], ["r2.zip"])
+
+    def test_refused(self):
+        for bad in ({"kind": "datapack", "names": []}, {"kind": "datapack", "names": "a.zip"},
+                    {"kind": "world", "names": ["a.zip"]}, {"kind": "datapack", "names": [1]}):
+            self.assertFalse(self.call("packs.remove_many", bad)["ok"], bad)
+        viewer = self.actions.Session("viewer", {"view"})
+        out = {}
+        self.host.call(viewer, "packs.remove_many", {"server": "t1", "kind": "datapack", "names": ["a.zip"]},
+                       lambda ok, v: out.update(ok=ok, v=v), None)
+        self.assertFalse(out["ok"])
+        self.assertIn("permission", out["v"])
+
+
 if __name__ == "__main__":
     unittest.main()

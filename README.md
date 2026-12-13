@@ -120,7 +120,7 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
 - **Packs:** add data packs, behavior packs and resource packs to a server from files
   (`.zip`, `.mcpack`, `.mcaddon`) or folders, by button or drag and drop. The app works
   out what each pack is, puts it where that edition needs it, and lets you turn packs on
-  and off or remove them (removed packs go to the trash).
+  and off or remove them, one at a time or several at once (removed packs go to the trash).
   - *Version check:* each pack is checked against the server's version (Java: the pack formats in
     pack.mcmeta against server.jar's version.json; Bedrock: min_engine_version). A pack made
     for another version is added switched off, switched off before the server starts, and shown
