@@ -647,12 +647,16 @@ function tabSettings(body) {
   for (const k of keys) {
     const v = p.values[k];
     const desc = (p.desc || {})[k];
+    // RCON, query and the management server: another way in to the console, so desktop only
+    const local = S.consts.local_props.includes(k) || S.consts.local_prop_prefixes.some(x => k.startsWith(x));
+    const ok = edit && !local;
     let input;
     if (v === "true" || v === "false") {
-      input = h("select", {disabled: !edit}, h("option", {value: "true", selected: v === "true"}, "true"), h("option", {value: "false", selected: v === "false"}, "false"));
+      input = h("select", {disabled: !ok}, h("option", {value: "true", selected: v === "true"}, "true"), h("option", {value: "false", selected: v === "false"}, "false"));
     } else {
-      input = h("input", {type: "text", value: v, disabled: !edit, spellcheck: "false"});
+      input = h("input", {type: "text", value: v, disabled: !ok, spellcheck: "false"});
     }
+    if (local && edit) input.title = "Change this in the desktop app.";
     input.id = "p-" + k;
     input.addEventListener("input", () => {
       if (input.value === v) delete changes[k]; else changes[k] = input.value;
@@ -660,7 +664,8 @@ function tabSettings(body) {
       markDirty(input);
       save.disabled = saveRestart.disabled = !Object.keys(changes).length;
     });
-    grid.append(h("label", {class: "k", for: input.id}, k, desc ? h("small", {}, desc) : null), input);
+    grid.append(h("label", {class: "k", for: input.id}, k, desc ? h("small", {}, desc) : null,
+      local && edit ? h("small", {}, "Only in the desktop app") : null), input);
   }
   const doSave = async restart => {
     const r = await act("server.props.save", {server: id, changes, restart}, restart ? "Saved; restarting." : "Saved.");
@@ -812,7 +817,12 @@ function uploadBox(id, type) {
     bar.hidden = false;
     try {
       const paths = [];
-      for (const f of file.files) paths.push(await uploadFile(id, f, frac => { bar.value = frac; }));
+      let batch = "";       // every file goes in the same incoming folder, to be added together
+      for (const f of file.files) {
+        const up = await uploadFile(id, f, batch, frac => { bar.value = frac; });
+        paths.push(up.path);
+        batch = up.batch;
+      }
       const r = await call("packs.import", {server: id, paths});
       const added = (r.added || []).map(a => a[1]);
       toast(added.length ? `Added: ${added.join(", ")}` + (r.reloaded ? " (data packs reloaded)" : "") : "Nothing was added.");
@@ -830,18 +840,19 @@ function uploadBox(id, type) {
     h("div", {class: "row"}, file, btn), bar);
 }
 
-/** Send one file; resolves with its path on the server for packs.import. */
-function uploadFile(id, f, onFrac) {
+/** Send one file (into the batch's folder, if given); resolves with {path, batch} for packs.import. */
+function uploadFile(id, f, batch, onFrac) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open("POST", `/api/upload?server=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}`);
+    x.open("POST", `/api/upload?server=${encodeURIComponent(id)}&name=${encodeURIComponent(f.name)}` +
+      (batch ? `&batch=${encodeURIComponent(batch)}` : ""));
     x.setRequestHeader("X-MCSM", "1");
     x.setRequestHeader("Content-Type", "application/octet-stream");
     x.upload.onprogress = e => e.lengthComputable && onFrac(e.loaded / e.total);
     x.onload = () => {
       let d = {};
       try { d = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
-      if (x.status === 200 && d.path) resolve(d.path); else reject(new Error(d.error || `Upload failed (${x.status}).`));
+      if (x.status === 200 && d.path) resolve({path: d.path, batch: d.batch}); else reject(new Error(d.error || `Upload failed (${x.status}).`));
     };
     x.onerror = () => reject(new Error("The upload failed."));
     x.send(f);

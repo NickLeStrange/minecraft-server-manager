@@ -260,10 +260,14 @@ def install_release(kind, source):
             root = os.path.join(stage, "release")
             app = os.path.join(root, "app")
             os.makedirs(app)
+            # links are skipped: root must never copy a file it was pointed at somewhere else
             for f in glob.glob(os.path.join(source, "*.py")):
-                shutil.copy2(f, app)
-            if os.path.isdir(os.path.join(source, "docs")):
-                shutil.copytree(os.path.join(source, "docs"), os.path.join(app, "docs"))
+                if not os.path.islink(f) and os.path.isfile(f):
+                    shutil.copy2(f, app, follow_symlinks=False)
+            docs = os.path.join(source, "docs")
+            if os.path.isdir(docs) and not os.path.islink(docs):
+                shutil.copytree(docs, os.path.join(app, "docs"), symlinks=True,
+                                ignore=lambda d, names: [n for n in names if os.path.islink(os.path.join(d, n))])
             py = shutil.which("python3") or "/usr/bin/python3"
             p = subprocess.run([py, "-c", "import gi; gi.require_version('GLib', '2.0')"], capture_output=True)
             if p.returncode != 0:
@@ -877,6 +881,35 @@ def firewall(port, allow):
         run(cmd, check=False)
 
 
+MAX_CERT = 64 * 1024
+
+
+def copy_certificate(src, dest):
+    """Copy Caddy's root certificate for the owner. Caddy's folder belongs to the caddy user, so
+    the file is opened without following links, and only a small file of PEM certificates is
+    copied: root never copies anything else to where everyone can read it."""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as e:
+        raise Fail(f"Caddy's certificate couldn't be read ({e}).") from None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_CERT:
+        os.close(fd)
+        raise Fail("Caddy's certificate isn't a plain, small file, so it wasn't copied.")
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(MAX_CERT + 1)
+    text = data.decode("ascii", "replace")
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----", text)
+    if not blocks or re.sub(r"\s", "", "".join(blocks)) != re.sub(r"\s", "", text):
+        raise Fail("Caddy's certificate isn't a certificate, so it wasn't copied.")
+    tmp = dest + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dest)
+
+
 def check_portal(port):
     """Ask the portal for its page through Caddy, trusting only Caddy's own certificate."""
     import http.client
@@ -955,8 +988,7 @@ def portal_on(o, info, port, step_prefix="STEP"):
             time.sleep(0.5)
         if not os.path.exists(CADDY_CA):
             raise Fail("Caddy didn't make its certificate.")
-        shutil.copyfile(CADDY_CA, PORTAL_CA)
-        os.chmod(PORTAL_CA, 0o644)
+        copy_certificate(CADDY_CA, PORTAL_CA)
 
         say(f"{step_prefix} 4/{steps}: Checking the portal answers")
         check_portal(port)

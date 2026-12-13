@@ -453,6 +453,13 @@ def _jescape(v):
     return "".join(out)
 
 
+def safe_level_name(name):
+    """True if a world name (level-name) is a plain folder name: no folder separators, not "."
+    or "..", so the world folder is always inside the server folder."""
+    return (isinstance(name, str) and 0 < len(name) <= 100 and name not in (".", "..")
+            and not re.search(r"[/\\\x00-\x1f]", name) and name == name.strip())
+
+
 class PropertiesFile:
     """Reads/writes server.properties, keeping comments and line order intact."""
 
@@ -735,6 +742,10 @@ class ServerController:
     def check_ready(self):
         """Return an error message if the server can't be started, else None."""
         d = self.directory
+        name = self.props.get("level-name")
+        if name is not None and name != "" and not safe_level_name(name):
+            return (f"The world name (level-name) “{name}” isn't a plain folder name, so the world "
+                    "could end up outside the server folder. Change it in the Settings tab.")
         if self.is_java:
             if not os.path.isfile(os.path.join(d, "server.jar")):
                 return f"server.jar not found in {d}"
@@ -1124,7 +1135,9 @@ class ServerController:
 
     def world_dir(self):
         """The folder of the world the server uses (from level-name in server.properties)."""
-        name = self.props.get("level-name") or ("world" if self.is_java else "Bedrock level")
+        name = self.props.get("level-name") or ""
+        if not safe_level_name(name):
+            name = "world" if self.is_java else "Bedrock level"
         if self.is_java:
             return os.path.join(self.directory, name)
         return os.path.join(self.directory, "worlds", name)

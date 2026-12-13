@@ -31,6 +31,8 @@ LOCK_FOR = 15 * 60       # seconds
 # scrypt: 128 MiB of memory and about a quarter of a second per try
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 17, 8, 1
 SCRYPT_MAXMEM = 256 * 1024 * 1024
+# At most two passwords are hashed at once (each takes 128 MiB): sign-ins, new passwords…
+HASHING = threading.BoundedSemaphore(2)
 
 COMMAND_RE = re.compile(r"[a-z0-9_:.-]{1,64}")
 
@@ -46,7 +48,8 @@ class UserError(Exception):
 def hash_password(password, salt=None, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P):
     """The stored form of a password: "scrypt$n$r$p$salt$hash" (salt and hash in base64)."""
     salt = salt or secrets.token_bytes(16)
-    h = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=SCRYPT_MAXMEM, dklen=32)
+    with HASHING:
+        h = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=n, r=r, p=p, maxmem=SCRYPT_MAXMEM, dklen=32)
     b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731 - short helper
     return f"scrypt${n}${r}${p}${b64(salt)}${b64(h)}"
 
@@ -58,8 +61,9 @@ def check_password(password, stored):
         if kind != "scrypt":
             return False
         want = base64.b64decode(h)
-        got = hashlib.scrypt(password.encode("utf-8"), salt=base64.b64decode(salt), n=int(n), r=int(r),
-                             p=int(p), maxmem=SCRYPT_MAXMEM, dklen=len(want))
+        with HASHING:
+            got = hashlib.scrypt(password.encode("utf-8"), salt=base64.b64decode(salt), n=int(n), r=int(r),
+                                 p=int(p), maxmem=SCRYPT_MAXMEM, dklen=len(want))
     except (ValueError, TypeError):
         return False
     return hmac.compare_digest(got, want)
@@ -203,21 +207,30 @@ class UserStore:
             return [self.public(n) for n in sorted(self.users, key=str.lower)]
 
     # ---- changing ---------------------------------------------------------------
+    def _check_new(self, name, password):
+        """Refuse a new user's name or password (UserError)."""
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            raise UserError("A user name is 1 to 32 letters, digits, dots, dashes or underscores.")
+        if any(n.lower() == name.lower() for n in self.users):
+            raise UserError("There's already a user with that name.")
+        if len(self.users) >= MAX_USERS:
+            raise UserError(f"There can be at most {MAX_USERS} users.")
+        problem = password_problem(name, password)
+        if problem:
+            raise UserError(problem)
+
     def create(self, name, password, perms, servers, commands, by, totp_secret=None):
         """Add a user. totp_secret: an authenticator already set up (checked by whoever made
-        it); without one the user sets it up when they first sign in."""
+        it); without one the user sets it up when they first sign in. The password is hashed
+        outside the lock (it takes a moment), so call this from a worker thread."""
         with self.lock:
-            if not isinstance(name, str) or not NAME_RE.fullmatch(name):
-                raise UserError("A user name is 1 to 32 letters, digits, dots, dashes or underscores.")
-            if any(n.lower() == name.lower() for n in self.users):
-                raise UserError("There's already a user with that name.")
-            if len(self.users) >= MAX_USERS:
-                raise UserError(f"There can be at most {MAX_USERS} users.")
-            problem = password_problem(name, password)
-            if problem:
-                raise UserError(problem)
+            self._check_new(name, password)
+            secret = self._check_secret(totp_secret)
+        pw = hash_password(password)
+        with self.lock:
+            self._check_new(name, password)     # again: someone may have taken the name meanwhile
             self.users[name] = {
-                "pw": hash_password(password), "totp": self._check_secret(totp_secret), "totp_last": None,
+                "pw": pw, "totp": secret, "totp_last": None,
                 "perms": perms, "servers": servers, "commands": commands, "disabled": False,
                 "created": int(time.time()), "created_by": by, "last_login": None,
                 "failed": 0, "locked_until": 0, "epoch": 1, "rev": 1}
@@ -241,13 +254,17 @@ class UserStore:
             self._save()
 
     def set_password(self, name, password):
-        """Give a user a new password (signs them out everywhere and unlocks them)."""
+        """Give a user a new password (signs them out everywhere and unlocks them). Hashed
+        outside the lock: call this from a worker thread."""
+        with self.lock:
+            self._need(name)
+        problem = password_problem(name, password)
+        if problem:
+            raise UserError(problem)
+        pw = hash_password(password)
         with self.lock:
             u = self._need(name)
-            problem = password_problem(name, password)
-            if problem:
-                raise UserError(problem)
-            u["pw"] = hash_password(password)
+            u["pw"] = pw
             u.update(failed=0, locked_until=0)
             u["epoch"] += 1
             u["rev"] += 1

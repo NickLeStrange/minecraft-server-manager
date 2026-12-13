@@ -18,8 +18,12 @@ Security: the session cookie is random, HttpOnly, Secure and SameSite=Strict, an
 is kept here. Sessions end after 30 idle minutes or 12 hours. Every POST must be JSON (or an
 upload) with an X-MCSM header and an Origin matching the site, so other sites can't make a
 browser do things. Sign-in attempts are limited per address, and password checks are limited to
-a few at a time (each one uses 128 MiB). The user's permissions are checked by the actions
-themselves, on every call, so the portal can never do more than the user may.
+a few at a time (each one uses 128 MiB). At most MAX_ACTIVE requests are handled at once
+(MAX_PER_IP from one address) and a request's JSON must arrive within BODY_TIME seconds, so
+nobody can tie up the service. Uploads not added within a few hours, or whose browser signed
+out, are removed. The user's permissions are checked by the actions themselves, on every call,
+so the portal can never do more than the user may; passwords (RCON's…) and folder paths on this
+computer are never sent to the portal.
 """
 
 import grp
@@ -50,8 +54,10 @@ STATIC = os.path.join(HERE, "portal")
 DOCS = os.path.join(HERE, "docs")
 GROUP = "mcsm-portal"
 CONFIG = "/etc/mc-server-manager/portal.json"
-COOKIE = "mcsm_session"
-PRE_COOKIE = "mcsm_signin"
+# "__Host-": the browser only accepts these cookies from this exact site, over HTTPS, for the
+# whole site (no other machine on the network can plant one)
+COOKIE = "__Host-mcsm_session"
+PRE_COOKIE = "__Host-mcsm_signin"
 
 IDLE = 30 * 60
 MAX_AGE = 12 * 3600
@@ -60,6 +66,10 @@ MAX_BODY = 1024 * 1024
 MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_STREAMS = 4                 # event streams per session
 MAX_SESSIONS = 200
+MAX_ACTIVE = 128                # requests handled at once (each has a thread); more get "busy"
+MAX_PER_IP = 32                 # requests from one address at once
+BODY_TIME = 20                  # seconds to send a request's JSON
+UPLOAD_AGE = 3 * 3600           # an upload not added within this long is removed
 CALL_TIMEOUT = 2 * 3600         # a long job (a big restore) can take this long
 # Actions the portal never runs (the desktop app's own business)
 NOT_FROM_PORTAL = {"service.stop", "service.identify", "server.note"}
@@ -193,6 +203,8 @@ class Portal:
         self.ip_limit = U.RateLimit(10, 60)
         self.name_limit = U.RateLimit(20, 600)
         self.hashing = threading.BoundedSemaphore(2)
+        self.active = {}            # IP address -> requests being handled
+        self.uploading = set()      # incoming folders being written to
         self.server = None
 
     # ---- the socket ----------------------------------------------------------------
@@ -217,11 +229,37 @@ class Portal:
             daemon_threads = True
             request_queue_size = 64
 
+            slots = threading.BoundedSemaphore(MAX_ACTIVE)
+
             def get_request(self):
                 """Accept, with a time limit on slow requests."""
                 sock, addr = super().get_request()
                 sock.settimeout(60)
                 return sock, addr
+
+            def process_request(self, request, client_address):
+                """Start a thread for the request, unless too many are being handled already
+                (then it's told the portal is busy, so nobody can tie up every thread)."""
+                if not self.slots.acquire(blocking=False):
+                    try:
+                        request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n"
+                                        b"Connection: close\r\n\r\n")
+                    except OSError:
+                        pass
+                    self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    self.slots.release()
+                    raise
+
+            def process_request_thread(self, request, client_address):
+                """Handle it, then free its place."""
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    self.slots.release()
 
             def handle_error(self, request, client_address):
                 """A browser that went away isn't worth a traceback in the log."""
@@ -238,6 +276,7 @@ class Portal:
         os.chmod(self.path, 0o660)
         self.server.portal = portal
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self._clear_uploads(everything=True)
         GLib.timeout_add_seconds(60, self._sweep)
         print(f"Web portal listening on {self.path}", flush=True)
 
@@ -268,7 +307,36 @@ class Portal:
             for k, p in list(self.pending.items()):
                 if now - p["t"] > PRE_AGE:
                     del self.pending[k]
+        self._clear_uploads()
         return self.server is not None
+
+    def _clear_uploads(self, everything=False):
+        """Remove uploaded files that were never added: those of browsers no longer signed in,
+        and any older than UPLOAD_AGE (everything=True: all of them, when the portal starts)."""
+        spool = actions.SPOOL
+        if not spool:
+            return
+        with self.lock:
+            live = {actions.upload_prefix(ws.session) for ws in self.sessions.values()}
+            busy = set(self.uploading)
+        try:
+            names = os.listdir(spool)
+        except OSError:
+            return
+        old = []
+        for n in names:
+            path = os.path.join(spool, n)
+            if not n.startswith("web-") or path in busy:
+                continue
+            try:
+                age = time.time() - os.lstat(path).st_mtime
+            except OSError:
+                continue
+            if everything or age > UPLOAD_AGE or not any(n.startswith(p) for p in live):
+                old.append(path)
+        if old:
+            threading.Thread(target=lambda: [shutil.rmtree(p, ignore_errors=True) for p in old],
+                             daemon=True).start()
 
     # ---- events --------------------------------------------------------------------
     def broadcast(self, ev):
@@ -424,14 +492,31 @@ class Handler(BaseHTTPRequestHandler):
             raise Reject(415, "Send JSON.")
 
     def body_json(self):
-        """The request body, as a JSON object."""
+        """The request body, as a JSON object (it must arrive within BODY_TIME seconds, so a
+        slow sender can't hold a thread for long)."""
         try:
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             raise Reject(400, "Bad length.") from None
         if n < 0 or n > MAX_BODY:
             raise Reject(413, "Too much data.")
-        raw = self.rfile.read(n)
+        end = time.monotonic() + BODY_TIME
+        parts, left = [], n
+        while left:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise Reject(408, "That took too long to send.")
+            self.connection.settimeout(remaining)
+            try:
+                chunk = self.rfile.read1(min(left, 65536))
+            except socket.timeout:
+                raise Reject(408, "That took too long to send.") from None
+            if not chunk:
+                raise Reject(400, "The request was cut short.")
+            parts.append(chunk)
+            left -= len(chunk)
+        self.connection.settimeout(60)
+        raw = b"".join(parts)
         self._body_read = True
         try:
             data = json.loads(raw or b"{}")
@@ -468,7 +553,14 @@ class Handler(BaseHTTPRequestHandler):
         """Find the handler for the path and run it, turning Reject into an error answer."""
         path = urlsplit(self.path).path
         self._body_read = False
+        ip = self.ip
+        portal = self.portal
+        with portal.lock:
+            busy = portal.active.get(ip, 0)
+            portal.active[ip] = busy + 1
         try:
+            if busy >= MAX_PER_IP:
+                raise Reject(429, "Too many requests at once. Wait a moment.")
             fn = routes.get(path)
             if fn is None:
                 if post:
@@ -483,14 +575,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send(status, {"error": msg})
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True
-        except Exception as e:  # noqa: BLE001 - a bug must not stop the portal
+        except Exception:  # noqa: BLE001 - a bug must not stop the portal
             import traceback
             traceback.print_exc()
             self.close_connection = True
             try:
-                self.send(500, {"error": f"Something went wrong: {e}"})
+                self.send(500, {"error": "Something went wrong. The service's log has the details."})
             except OSError:
                 pass
+        finally:
+            with portal.lock:
+                if portal.active.get(ip, 0) <= 1:
+                    portal.active.pop(ip, None)
+                else:
+                    portal.active[ip] -= 1
 
     # ---- files -------------------------------------------------------------------------
     def static(self, path):
@@ -662,8 +760,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"ok": False, "error": str(answer["value"])})
 
     def upload(self):
-        """Receive one pack file into a new incoming folder of this session's; answers its path
-        for packs.import."""
+        """Receive one pack file into an incoming folder of this session's: a new one, or the
+        one named by batch (from an earlier upload's answer, so several files can be added
+        together). Answers its path and batch, for packs.import."""
         self.check_post(upload=True)
         ws = self.need_session()
         q = parse_qs(urlsplit(self.path).query)
@@ -684,9 +783,22 @@ class Handler(BaseHTTPRequestHandler):
         spool = actions.SPOOL
         if not spool:
             raise Reject(400, "Adding packs needs remote access to be set up.")
-        folder = os.path.join(spool, actions.upload_prefix(ws.session) + secrets.token_hex(6))
-        os.makedirs(folder, mode=0o700)
+        prefix = actions.upload_prefix(ws.session)
+        batch = (q.get("batch") or [""])[0]
+        if batch:
+            folder = os.path.join(spool, batch)
+            if not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{12}", batch) or not os.path.isdir(folder) \
+                    or os.path.islink(folder):
+                raise Reject(400, "That upload has expired. Choose the files again.")
+            made = False
+        else:
+            batch = prefix + secrets.token_hex(6)
+            folder = os.path.join(spool, batch)
+            os.makedirs(folder, mode=0o700)
+            made = True
         dest = os.path.join(folder, name)
+        with self.portal.lock:
+            self.portal.uploading.add(folder)
         try:
             with open(dest, "xb") as f:
                 left = n
@@ -696,11 +808,22 @@ class Handler(BaseHTTPRequestHandler):
                         raise Reject(400, "The upload was cut short.")
                     f.write(chunk)
                     left -= len(chunk)
+        except FileExistsError:
+            raise Reject(400, "Two of the files have the same name.") from None
         except BaseException:
-            shutil.rmtree(folder, ignore_errors=True)
+            if made:
+                shutil.rmtree(folder, ignore_errors=True)
+            else:
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
             raise
+        finally:
+            with self.portal.lock:
+                self.portal.uploading.discard(folder)
         self._body_read = True
-        self.send(200, {"ok": True, "path": dest})
+        self.send(200, {"ok": True, "path": dest, "batch": batch})
 
     # ---- live events ---------------------------------------------------------------------
     def events(self):

@@ -131,6 +131,46 @@ class Session:
         return word in self.commands
 
 
+# server.properties settings that open another way to run console commands (RCON, the query
+# port, Java's management server): only the desktop app may change them, so a portal user's
+# command list (or lack of the "command" permission) can't be got around.
+LOCAL_PROP_PREFIXES = ("rcon.", "query.", "management-server")
+LOCAL_PROPS = {"enable-rcon", "enable-query"}
+# ... and the ones holding passwords, which portal users never see
+SECRET_PROPS = {"rcon.password", "management-server-secret", "management-server-tls-keystore-password"}
+# The app's options for a server that are folders or programs on this computer: not shown to
+# portal users
+PATH_CFG_KEYS = ("dir", "java_path", "backup_dir")
+
+
+def local_prop(key):
+    """True if a server.properties key can only be changed from the desktop app."""
+    return key in LOCAL_PROPS or key.startswith(LOCAL_PROP_PREFIXES)
+
+
+def props_for(session, props):
+    """A props snapshot as this session may see it (no passwords, unless it's the desktop)."""
+    if props is None or session.can(LOCAL):
+        return props
+    values = {k: v for k, v in props["values"].items() if k not in SECRET_PROPS}
+    return dict(props, values=values, order=[k for k in props["order"] if k not in SECRET_PROPS])
+
+
+def cfg_for(session, cfg):
+    """A server's app options as this session may see them (no folders or programs on this
+    computer, unless it's the desktop)."""
+    if cfg is None or session.can(LOCAL):
+        return cfg
+    return {k: v for k, v in cfg.items() if k not in PATH_CFG_KEYS}
+
+
+def snapshot_for(session, snap):
+    """A server snapshot (Host.snapshot) as this session may see it."""
+    if session.can(LOCAL):
+        return snap
+    return dict(snap, cfg=cfg_for(session, snap["cfg"]), props=props_for(session, snap["props"]))
+
+
 def upload_prefix(session):
     """The start of the name of the incoming folders a portal session's uploads go in."""
     return f"web-{session.id}-"
@@ -141,10 +181,16 @@ def event_for(session, ev):
     sid = ev.get("id") if ev.get("ev") in ("server", "cfg", "stats", "notice") else None
     if sid is not None and not session.can("view", sid):
         return None
-    if ev.get("ev") == "servers" and "added" in ev and not session.can("view", ev["added"]["cfg"]["id"]):
-        return None
+    if ev.get("ev") == "servers" and "added" in ev:
+        if not session.can("view", ev["added"]["cfg"]["id"]):
+            return None
+        return dict(ev, added=snapshot_for(session, ev["added"]))
     if ev.get("ev") == "tick" and session.servers is not None:
         return dict(ev, sched={k: v for k, v in ev["sched"].items() if k in session.servers})
+    if "props" in ev and ev.get("ev") == "server":
+        ev = dict(ev, props=props_for(session, ev["props"]))
+    if ev.get("ev") == "cfg":
+        ev = dict(ev, cfg=cfg_for(session, ev["cfg"]))
     return ev
 
 
@@ -305,6 +351,7 @@ CONSTS = {
     "colors": [{"id": c[0], "hex": c[2], "label": c[3]} for c in S.COLORS],
     "styles": S.STYLES, "show": [list(x) for x in S.SHOW], "placeholders": [list(x) for x in S.PLACEHOLDERS],
     "perms": PERMS, "states": {"active": list(State.ACTIVE)},
+    "local_props": sorted(LOCAL_PROPS), "local_prop_prefixes": list(LOCAL_PROP_PREFIXES),
 }
 
 
@@ -590,7 +637,9 @@ class Host:
             ctx.fail(e)
         except Exception as e:  # noqa: BLE001 - a bug must not stop the service
             traceback.print_exc()
-            ctx.fail(f"Something went wrong: {e}")
+            # the details (which can name files on this computer) only go to the desktop app
+            ctx.fail(f"Something went wrong: {e}" if session.can(LOCAL)
+                     else "Something went wrong. The service's log has the details.")
         finally:
             self._by = None
             self._sync_soon()
@@ -633,17 +682,26 @@ class Host:
                 ctx.done(then(res) if then else res)
             except ActionError as e:
                 ctx.fail(e)
-        core.run_async(lambda: fn(progress), ok, ctx.fail)
+
+        def failed(e):
+            """The work failed: say why (the details of an unexpected error only to the desktop)."""
+            if isinstance(e, (ActionError, U.UserError, RuntimeError, OSError)) or ctx.session.can(LOCAL):
+                ctx.fail(e)
+            else:
+                print(f"A job failed: {e!r}", flush=True)
+                ctx.fail("Something went wrong. The service's log has the details.")
+        core.run_async(lambda: fn(progress), ok, failed)
 
     # ---- whole app ---------------------------------------------------------------
     @action("hello", "view", server=False)
     def _hello(self, _c, _p, ctx):
         """Everything a new window needs: the servers it may see, templates and its permissions."""
-        return {"servers": [self.snapshot(c) for c in self.visible(ctx.session)],
+        local = ctx.session.can(LOCAL)
+        return {"servers": [snapshot_for(ctx.session, self.snapshot(c)) for c in self.visible(ctx.session)],
                 "templates": self.cfg.data["templates"],
                 "perms": sorted(ctx.session.perms), "user": ctx.session.name,
-                "servers_dir": core.DEFAULT_SERVERS_DIR, "system": SYSTEM, "spool": SPOOL,
-                "consts": CONSTS}
+                "servers_dir": core.DEFAULT_SERVERS_DIR if local else None, "system": SYSTEM,
+                "spool": SPOOL if local else None, "consts": CONSTS}
 
     @action("versions.java", "create", server=False, job=True)
     def _versions_java(self, _c, _p, ctx):
@@ -825,9 +883,9 @@ class Host:
         return True
 
     @action("server.props.get", "view")
-    def _props_get(self, c, _p, _ctx):
+    def _props_get(self, c, _p, ctx):
         """The server's server.properties."""
-        return self.props_snapshot(c)
+        return props_for(ctx.session, self.props_snapshot(c))
 
     @action("server.props.save",
             lambda p: "packs" if set(p.get("changes") or {}) <= PACK_PROP_KEYS and p.get("changes") else "settings")
@@ -840,6 +898,12 @@ class Host:
             if not isinstance(k, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", k) \
                     or not isinstance(v, str) or len(v) > 32000:
                 raise ActionError(f"Bad setting: {k!r}.")
+            if local_prop(k) and not ctx.session.can(LOCAL):
+                raise ActionError(f"“{k}” can only be changed in the desktop app (it opens another way "
+                                  "to send console commands).")
+            if k == "level-name" and not core.safe_level_name(v):
+                raise ActionError("The world name (level-name) must be a plain folder name: no / or \\, "
+                                  "not . or .., and no spaces at the start or end.")
         restart = _bool(p, "restart", False)
         if restart and not ctx.session.can("power", c.cfg["id"]):
             raise ActionError("You don't have permission to restart the server.")
@@ -854,7 +918,7 @@ class Host:
         self.emit({"ev": "server", "id": c.cfg["id"], "what": "props", "props": snap, "status": self.status(c)})
         if restart:
             c.restart()
-        return snap
+        return props_for(ctx.session, snap)
 
     @action("server.update", "update", job=True)
     def _update(self, c, _p, ctx):
@@ -869,13 +933,14 @@ class Host:
     def _world_size(self, c, _p, ctx):
         """The size of the server's active world folder."""
         world = c.world_dir()
+        local = ctx.session.can(LOCAL)
         self._job(ctx, lambda _p: {"exists": os.path.isdir(world), "size": core.folder_size(world),
-                                   "path": world, "name": os.path.basename(world)})
+                                   "path": world if local else None, "name": os.path.basename(world)})
 
     @action("server.snapshot", "view")
-    def _snapshot(self, c, _p, _ctx):
+    def _snapshot(self, c, _p, ctx):
         """Everything about the server (as in hello), for a window that needs to catch up."""
-        return self.snapshot(c)
+        return snapshot_for(ctx.session, self.snapshot(c))
 
     @action("server.java", "view", job=True)
     def _java(self, c, p, ctx):
@@ -884,7 +949,13 @@ class Host:
         if p.get("recheck") is True:
             core.clear_java_cache()
         req = c.required_java()
-        self._job(ctx, lambda _p: dict(zip(("exe", "major"), c.java()), required=req))
+        local = ctx.session.can(LOCAL)
+
+        def find(_p):
+            """In the background: the Java program (only its name for portal users)."""
+            exe, major = c.java()
+            return {"exe": exe if local or not exe else os.path.basename(exe), "major": major, "required": req}
+        self._job(ctx, find)
 
     @action("server.completion", "view", job=True)
     def _completion(self, c, _p, ctx):
@@ -920,15 +991,22 @@ class Host:
 
     # ---- one server: packs ---------------------------------------------------------
     @action("packs.list", "view")
-    def _packs_list(self, c, _p, _ctx):
-        """Everything the Packs tab shows."""
+    def _packs_list(self, c, _p, ctx):
+        """Everything the Packs tab shows (portal users get no folder paths)."""
         pm = c.packs
         if c.is_java:
-            return {"datapack_dir": pm.datapack_dir(), "disabled_dir": pm.disabled_dir(),
-                    "rp_dir": pm.rp_dir(), "datapacks": pm.list_datapacks(), "rps": pm.list_java_rps(),
-                    "host_port": pm.host_port(), "host_address": pm.host_address(), "lan_ip": packs.lan_ip()}
-        return {"behavior": pm.list_bedrock(packs.BEHAVIOR), "resource": pm.list_bedrock(packs.RESOURCE),
-                "behavior_dir": pm.pack_dir(packs.BEHAVIOR), "resource_dir": pm.pack_dir(packs.RESOURCE)}
+            out = {"datapack_dir": pm.datapack_dir(), "disabled_dir": pm.disabled_dir(),
+                   "rp_dir": pm.rp_dir(), "datapacks": pm.list_datapacks(), "rps": pm.list_java_rps(),
+                   "host_port": pm.host_port(), "host_address": pm.host_address(), "lan_ip": packs.lan_ip()}
+        else:
+            out = {"behavior": pm.list_bedrock(packs.BEHAVIOR), "resource": pm.list_bedrock(packs.RESOURCE),
+                   "behavior_dir": pm.pack_dir(packs.BEHAVIOR), "resource_dir": pm.pack_dir(packs.RESOURCE)}
+        if not ctx.session.can(LOCAL):
+            out = {k: v for k, v in out.items() if not k.endswith("_dir")}
+            for k in ("datapacks", "rps", "behavior", "resource"):
+                if k in out:
+                    out[k] = [{f: v for f, v in item.items() if f != "path"} for item in out[k]]
+        return out
 
     def _busy_guard(self, c):
         """Refuse pack changes while a job is busy."""
@@ -1114,10 +1192,10 @@ class Host:
         raise ActionError("That backup isn't there any more.")
 
     @action("backups.list", "view")
-    def _backups_list(self, c, _p, _ctx):
+    def _backups_list(self, c, _p, ctx):
         """This server's backups, newest first, and the space on the backup drive."""
         folder = S.backup_dir(c.cfg)
-        return {"folder": folder, "free": _free(folder),
+        return {"folder": folder if ctx.session.can(LOCAL) else None, "free": _free(folder),
                 "backups": [dict(b, when=b["when"].isoformat(), path=None) for b in S.list_backups(c.cfg)]}
 
     @action("backups.create", "backup.create", job=True)
@@ -1163,11 +1241,12 @@ class Host:
                              "same_device": _device(root) == _device(bdir)}
             scan["world_dir"] = wd
             return scan
+        local = ctx.session.can(LOCAL)
 
         def keep(scan):
-            """Remember the checked result for the restore."""
+            """Remember the checked result for the restore (portal users get no folder path)."""
             self._scans[(sid, b["file"])] = (os.path.getmtime(path), scan)
-            return scan
+            return scan if local else dict(scan, world_dir=None)
         self._job(ctx, work, keep)
 
     @action("backups.restore", "backup.restore", job=True)
@@ -1356,15 +1435,20 @@ class Host:
         """Every portal user (no passwords or secrets), and the permissions there are."""
         return {"users": self._store().list(), "perms": PERMS}
 
-    @action("users.create", "users", server=False)
+    @action("users.create", "users", server=False, job=True)
     def _users_create(self, _c, p, ctx):
         """Add a user: name, password, perms, servers (None = all), commands (None = any) and
         optionally totp_secret (an authenticator app already set up; otherwise it's set up at
-        their first sign-in)."""
+        their first sign-in). The password is hashed in the background."""
         perms, servers, commands = self._grants(ctx.session, p)
-        self._store().create(p.get("name"), p.get("password"), perms, servers, commands,
-                             ctx.session.name, p.get("totp_secret"))
-        return self.users.public(p["name"])
+        store, by = self._store(), ctx.session.name
+        name, password, secret = p.get("name"), p.get("password"), p.get("totp_secret")
+
+        def work(_p):
+            """In the background: hash the password and add the user."""
+            store.create(name, password, perms, servers, commands, by, secret)
+            return store.public(name)
+        self._job(ctx, work)
 
     @action("users.update", "users", server=False)
     def _users_update(self, _c, p, ctx):
@@ -1379,12 +1463,12 @@ class Host:
         self.users.update(name, **kw)
         return self.users.public(name)
 
-    @action("users.set_password", "users", server=False)
+    @action("users.set_password", "users", server=False, job=True)
     def _users_password(self, _c, p, ctx):
-        """Give a user a new password (they're signed out everywhere)."""
+        """Give a user a new password (they're signed out everywhere). Hashed in the background."""
         name = self._target(ctx.session, p)
-        self.users.set_password(name, p.get("password"))
-        return True
+        password = p.get("password")
+        self._job(ctx, lambda _p: self.users.set_password(name, password) or True)
 
     @action("users.reset_totp", "users", server=False)
     def _users_totp(self, _c, p, ctx):
@@ -1406,18 +1490,24 @@ class Host:
         self.users.delete(self._target(ctx.session, p))
         return True
 
-    @action("account.password", "view", server=False)
+    @action("account.password", "view", server=False, job=True)
     def _account_password(self, _c, p, ctx):
         """A portal user changes their own password (current_password, password). They're
-        signed out everywhere, this browser included, and sign in again with the new one."""
+        signed out everywhere, this browser included, and sign in again with the new one.
+        The passwords are checked and hashed in the background."""
         name = ctx.session.user
         if name is None:
             raise ActionError("Only portal users have a portal password.")
-        cur = p.get("current_password")
-        if self._store().check_password(name, cur if isinstance(cur, str) else "") is None:
-            raise ActionError("Your current password isn't right.")
-        self.users.set_password(name, p.get("password"))
-        return True
+        store = self._store()
+        cur, new = p.get("current_password"), p.get("password")
+
+        def work(_p):
+            """In the background: check the current password, then set the new one."""
+            if store.check_password(name, cur if isinstance(cur, str) else "") is None:
+                raise ActionError("Your current password isn't right.")
+            store.set_password(name, new)
+            return True
+        self._job(ctx, work)
 
     @action("audit.list", "audit", server=False)
     def _audit_list(self, _c, p, _ctx):

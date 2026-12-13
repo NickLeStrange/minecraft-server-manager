@@ -41,6 +41,10 @@ DATAPACK, RESOURCE, BEHAVIOR = "datapack", "resource", "behavior"
 KIND_LABEL = {DATAPACK: "data pack", RESOURCE: "resource pack", BEHAVIOR: "behavior pack"}
 ARCHIVE_EXT = (".zip", ".mcpack", ".mcaddon")
 JAVA_RP_MAX = 250 * 1024 * 1024  # clients refuse bigger server resource packs
+# An archive may unpack to at most this much (and this many files), so a small "zip bomb" can't
+# fill the disk
+UNPACKED_MAX = 4 * 1024 * 1024 * 1024
+FILES_MAX = 100000
 DEFAULT_HOST_PORT = 25580
 WORLD_PACK_FILES = ((BEHAVIOR, "world_behavior_packs.json"), (RESOURCE, "world_resource_packs.json"))
 
@@ -311,6 +315,11 @@ def _collect(paths, marker, stack, errors, depth=0):
                 z = stack.enter_context(zipfile.ZipFile(p))
             except (zipfile.BadZipFile, OSError):
                 errors.append(f"{name}: not a pack archive (expected .zip, .mcpack or .mcaddon).")
+                continue
+            infos = z.infolist()
+            if len(infos) > FILES_MAX or sum(i.file_size for i in infos) > UNPACKED_MAX:
+                errors.append(f"{name}: unpacks to more than {UNPACKED_MAX // 1024 ** 3} GB or "
+                              f"{FILES_MAX} files, so it wasn't added.")
                 continue
             names = z.namelist()
             base = os.path.splitext(name)[0]
