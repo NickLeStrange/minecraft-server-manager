@@ -62,6 +62,16 @@ def stage_files(paths, spool):
             else:
                 shutil.copyfile(p, dst)
             out.append(dst)
+        # The incoming folder gives the service its access through ACLs, and an ACL only allows
+        # what the group part of a file's mode allows (mkdtemp makes the folder 0700, which would
+        # shut the service out). Open everything to the group, so the service can read the
+        # copies and delete them once they're added; "other" stays shut out.
+        os.chmod(drop, 0o770)
+        for root, dirs, files in os.walk(drop):
+            for d in dirs:
+                os.chmod(os.path.join(root, d), 0o770)
+            for f in files:
+                os.chmod(os.path.join(root, f), 0o660)
         return out
     except BaseException:
         shutil.rmtree(drop, ignore_errors=True)
