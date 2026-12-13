@@ -700,12 +700,45 @@ def cmd_update(args):
     check_runs(rid)
     info.update(release=rid, kind=args.kind)
     write_json(INSTALL_FILE, info, 0o644)
+    # This is the old version's code: the new version writes its own system files and restarts
+    # the service (so what a new version needs, such as a new group, is always set up).
+    sys.stdout.flush()
+    new = os.path.join(OPT, "releases", rid, "app", "system.py")
+    os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", new, "update-finish"])
+
+
+def cmd_update_finish(_args):
+    """The second half of an update, run by the new version's code: its system files, restart
+    the service, then (if the portal is on) turn the portal on again with the new settings."""
+    o = owner()
+    info = installed_by(o)
     write_system_files()
     say("STEP 2/2: Restarting the service (running servers are stopped safely first)")
     run(["systemctl", "restart", UNIT])
     servers = len((load_json(DATA + "/.config/mc-server-manager/servers.json", {}) or {}).get("servers", []))
     wait_for_service(servers)
+    portal = load_json(PORTAL_FILE, {}) or {}
+    rid = (load_json(INSTALL_FILE, {}) or {}).get("release", "?")
+    if portal.get("enabled"):
+        say("  Turning the web portal on again:")
+        try:
+            portal_on(o, info, portal.get("port", DEFAULT_PORT), step_prefix="  Portal step")
+        except Fail as e:
+            say(f"DONE: Updated to version {rid}, but the web portal couldn't be turned on again ({e}). "
+                "It's off; turn it on in ☰ → Remote Access….")
+            return
     say(f"DONE: Updated to version {rid}.")
+
+
+def caddyfile_is_ours_or_missing():
+    """True if Caddy's main settings file is the app's own (or there isn't one)."""
+    try:
+        with open(CADDYFILE) as f:
+            return f.read().startswith(CADDY_MARK)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def cmd_uninstall(_args):
@@ -868,71 +901,85 @@ def check_portal(port):
 
 
 def cmd_portal_on(args):
-    """Turn the web portal on (or refresh its addresses): Caddy's site, its certificate, the
-    firewall, then the service starts answering."""
+    """Turn the web portal on (or refresh its addresses)."""
     o = owner()
     info = installed_by(o)
-    port = args.port
+    portal_on(o, info, args.port)
+
+
+def portal_on(o, info, port, step_prefix="STEP"):
+    """Caddy's site, the service starts answering, Caddy starts (with its certificate copied
+    for the owner and the firewall opened to the home network), then a check that it all
+    answers. If any of it fails, it's all turned off again, so it's never left half on."""
     if not 1024 <= port <= 65535:
         raise Fail("Choose a port from 1024 to 65535.")
     if not shutil.which("caddy"):
         raise Fail("Caddy isn't installed.")
     steps = 4
-    say(f"STEP 1/{steps}: Writing Caddy's settings")
+    say(f"{step_prefix} 1/{steps}: Writing Caddy's settings")
     old = load_json(PORTAL_FILE, {}) or {}
-    if old.get("enabled") and old.get("port") != port:
+    if old.get("enabled") and old.get("port") and old.get("port") != port:
         firewall(old.get("port"), False)
-    try:
+    if caddyfile_is_ours_or_missing() or not info.get("caddy_preinstalled"):
+        write_caddyfile()           # always the current version of the app's own settings
+    else:
         with open(CADDYFILE) as f:
-            ours = f.read().startswith(CADDY_MARK)
-    except OSError:
-        ours = False
-    if not ours:
-        if info.get("caddy_preinstalled"):
-            raise Fail(f"Caddy was already set up on this computer before, so its settings weren't changed. Add "
-                       f"the line  import {CADDY_SITE_DIR}/*.caddy  to {CADDYFILE} and try again.")
-        write_caddyfile()
+            if f"import {CADDY_SITE_DIR}/*.caddy" not in f.read():
+                raise Fail(f"Caddy was already set up on this computer before, so its settings weren't changed. "
+                           f"Add the line  import {CADDY_SITE_DIR}/*.caddy  to {CADDYFILE} and try again.")
     names = host_names()
     os.makedirs(CADDY_SITE_DIR, exist_ok=True)
     with open(CADDY_SITE_DIR + "/portal.caddy", "w") as f:
         f.write(site_text(port, names))
     os.chmod(CADDY_SITE_DIR + "/portal.caddy", 0o644)
-    run(["caddy", "validate", "--config", CADDYFILE, "--adapter", "caddyfile"])
-    write_json(PORTAL_FILE, {"enabled": True, "port": port, "names": names,
-                             "changed": time.strftime("%Y-%m-%dT%H:%M:%S")}, 0o644)
-
-    say(f"STEP 2/{steps}: Starting the portal in the background service")
     try:
-        if ask_service("portal.apply", who=o.pw_name) is not True:
-            raise Fail("The background service couldn't start the portal. Update remote access first "
-                       "(☰ → Remote Access… → Update), then try again.")
-    except OSError:
-        raise Fail("The background service isn't running.") from None
+        run(["caddy", "validate", "--config", CADDYFILE, "--adapter", "caddyfile"])
+        write_json(PORTAL_FILE, {"enabled": True, "port": port, "names": names,
+                                 "changed": time.strftime("%Y-%m-%dT%H:%M:%S")}, 0o644)
 
-    say(f"STEP 3/{steps}: Starting Caddy")
-    run(["usermod", "-a", "-G", PORTAL_GROUP, "caddy"])
-    run(["systemctl", "enable", "caddy"])
-    run(["systemctl", "restart", "caddy"])
-    firewall(port, True)
-    end = time.time() + 30
-    while not os.path.exists(CADDY_CA) and time.time() < end:
-        time.sleep(0.5)
-    if not os.path.exists(CADDY_CA):
-        raise Fail("Caddy didn't make its certificate.")
-    shutil.copyfile(CADDY_CA, PORTAL_CA)
-    os.chmod(PORTAL_CA, 0o644)
+        say(f"{step_prefix} 2/{steps}: Starting the portal in the background service")
+        try:
+            if ask_service("portal.apply", who=o.pw_name) is not True:
+                raise Fail("The background service couldn't start the portal (its log says why: "
+                           "journalctl -u mc-server-manager).")
+        except OSError:
+            raise Fail("The background service isn't running.") from None
 
-    say(f"STEP 4/{steps}: Checking the portal answers")
-    check_portal(port)
+        say(f"{step_prefix} 3/{steps}: Starting Caddy")
+        run(["usermod", "-a", "-G", PORTAL_GROUP, "caddy"])
+        run(["systemctl", "enable", "caddy"])
+        run(["systemctl", "restart", "caddy"])
+        firewall(port, True)
+        end = time.time() + 30
+        while not os.path.exists(CADDY_CA) and time.time() < end:
+            time.sleep(0.5)
+        if not os.path.exists(CADDY_CA):
+            raise Fail("Caddy didn't make its certificate.")
+        shutil.copyfile(CADDY_CA, PORTAL_CA)
+        os.chmod(PORTAL_CA, 0o644)
+
+        say(f"{step_prefix} 4/{steps}: Checking the portal answers")
+        check_portal(port)
+    except Exception:
+        say("  It didn't work, so the portal is turned off again.")
+        portal_off(o, info, quiet=True)
+        raise
     say("DONE: The portal is on at " + "  or  ".join(f"https://{n}:{port}" for n in names[:1] + names[2:3]))
 
 
 def cmd_portal_off(_args):
-    """Turn the web portal off: Caddy stops, the service stops answering, everyone is signed out."""
+    """Turn the web portal off."""
     o = owner()
-    info = installed_by(o)
+    portal_off(o, installed_by(o))
+    say("DONE: The portal is off.")
+
+
+def portal_off(o, info, quiet=False):
+    """Caddy stops (or, if it was there before, just drops the portal's site), the firewall
+    closes the port again, and the service stops answering, signing everyone out."""
     old = load_json(PORTAL_FILE, {}) or {}
-    say("STEP 1/2: Stopping Caddy")
+    if not quiet:
+        say("STEP 1/2: Stopping Caddy")
     if os.path.exists(CADDY_SITE_DIR + "/portal.caddy"):
         os.remove(CADDY_SITE_DIR + "/portal.caddy")
     if info.get("caddy_preinstalled"):
@@ -942,12 +989,12 @@ def cmd_portal_off(_args):
     if old.get("port"):
         firewall(old["port"], False)
     write_json(PORTAL_FILE, dict(old, enabled=False, changed=time.strftime("%Y-%m-%dT%H:%M:%S")), 0o644)
-    say("STEP 2/2: Stopping the portal in the background service")
+    if not quiet:
+        say("STEP 2/2: Stopping the portal in the background service")
     try:
         ask_service("portal.apply", who=o.pw_name)
-    except OSError:
+    except (OSError, Fail):
         pass
-    say("DONE: The portal is off.")
 
 
 # What the app may ask for through `call` (changes to portal users and settings, which need the
@@ -993,6 +1040,7 @@ def main():
         p.add_argument("--kind", choices=("appimage", "source"), required=True)
         p.add_argument("--source", required=True)
     sub.add_parser("uninstall")
+    sub.add_parser("update-finish")
     sub.add_parser("check")
     sub.add_parser("call")
     p = sub.add_parser("portal-on")
@@ -1001,7 +1049,7 @@ def main():
     args = ap.parse_args()
     os.umask(0o022)
     try:
-        {"install": cmd_install, "update": cmd_update, "uninstall": cmd_uninstall, "check": cmd_check, "call": cmd_call,
+        {"install": cmd_install, "update": cmd_update, "update-finish": cmd_update_finish, "uninstall": cmd_uninstall, "check": cmd_check, "call": cmd_call,
          "portal-on": cmd_portal_on, "portal-off": cmd_portal_off}[args.cmd](args)
     except Fail as e:
         say(f"FAILED: {e}")
