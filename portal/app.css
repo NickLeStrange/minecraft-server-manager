@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2026 NickLeStrange */
 /* The web portal: the same blocky grass, dirt and stone theme as the user guide. */
 :root {
   color-scheme: light;
@@ -55,6 +57,8 @@ nav.top .who { font: 700 .9rem ui-monospace, monospace; text-shadow: 2px 2px 0 #
 }
 .panel.narrow { max-width: 460px; margin: 40px auto; }
 main { outline: none; }
+footer.legal { text-align: center; font-size: .8rem; color: var(--ink); opacity: .75; padding: 18px 12px 28px; }
+footer.legal a { color: inherit; }
 .loading { text-align: center; margin: 60px; font-family: ui-monospace, monospace; }
 
 .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 22px; max-width: 1400px; margin: 22px auto; padding: 0 14px; }

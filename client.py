@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The desktop app's side of the background service (service.py).
 
 ServiceClient connects to the service's socket (starting the service if it isn't running), sends

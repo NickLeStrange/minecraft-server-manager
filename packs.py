@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Data packs, behavior packs and resource packs for vanilla servers.
 
 Java Edition

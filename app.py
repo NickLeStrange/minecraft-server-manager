@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Minecraft Server Manager — a GTK4/libadwaita app for running vanilla
 Minecraft Java and Bedrock dedicated servers on Ubuntu.
 
@@ -60,7 +62,7 @@ from packs import lan_ip  # noqa: E402
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Minecraft Server Manager"
 APP_VERSION = version.VERSION
-REPO_URL = "https://github.com/NickLeStrange/minecraft-server-manager"
+REPO_URL = version.SOURCE_URL
 
 # Shown in the About dialog (Details, and Legal → How this app is made).
 AI_NOTE = (
@@ -3068,6 +3070,7 @@ class MainWindow(Adw.ApplicationWindow):
         d = Adw.AboutDialog(
             application_name=APP_NAME, version=APP_VERSION, application_icon=APP_ID,
             developer_name="NickLeStrange", developers=["NickLeStrange"],
+            copyright="© 2026 NickLeStrange", license_type=Gtk.License.AGPL_3_0,
             website=REPO_URL, issue_url=REPO_URL + "/issues",
             comments=(
                 "Set up and run your own Minecraft servers, for Java Edition and Bedrock Edition, "
@@ -3084,6 +3087,7 @@ class MainWindow(Adw.ApplicationWindow):
             release_notes=_release_notes(),
             debug_info=self._debug_info(), debug_info_filename="minecraft-server-manager-info.txt")
         d.add_link("User Guide", GLib.filename_to_uri(GUIDE))
+        d.add_link("Source Code", version.source_url())
         d.add_credit_section("Written with", ["Claude, an AI model by Anthropic https://www.anthropic.com/claude"])
         d.add_legal_section("How this app is made", None, Gtk.License.CUSTOM,
                             AI_NOTE + "\n\n" + SECURITY_NOTE)
@@ -3095,6 +3099,16 @@ class MainWindow(Adw.ApplicationWindow):
             "Not an official Minecraft product. Not approved by or associated with Mojang or "
             "Microsoft. Minecraft is a trademark of Mojang Synergies AB. The server software is "
             "downloaded from Mojang, and its EULA applies. The app's icon is original artwork.")
+        d.add_legal_section(
+            "License", None, Gtk.License.CUSTOM,
+            GLib.markup_escape_text(
+                "This app is free software: you can use it, read and change its code, and share "
+                "it, changed or not, under the terms of the " + version.LICENSE_NAME + ". If you "
+                "share it, or let people use a changed version over a network (such as the web "
+                "portal), you must offer them its source code under the same license. The source "
+                "code of this version: " + version.source_url() + "\n\n"
+                + (version.license_text() or "The LICENSE file is missing. The license is at "
+                   "https://www.gnu.org/licenses/agpl-3.0.html"), -1))
         d.present(self)   # the page is built when shown, so the summary is added after this
         _about_summary(d, "Set up and run your own Minecraft servers, for Java Edition and Bedrock "
                           "Edition, without typing commands. Look after them here, or from any "

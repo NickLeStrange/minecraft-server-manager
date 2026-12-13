@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Security tests: the protections the app relies on, checked against the real code.
 
 A real web portal is started on a Unix socket in a temporary folder, with its own throwaway
@@ -38,6 +40,7 @@ import portal  # noqa: E402
 import system  # noqa: E402
 import totp  # noqa: E402
 import users as U  # noqa: E402
+import version  # noqa: E402
 
 PW = "correct horse battery staple"
 RCON_SECRET = "rcon-secret-4fd9a1"
@@ -299,6 +302,24 @@ class PortalFiles(unittest.TestCase):
         self.assertEqual(sent, [])
         portal.Handler.file(fake, os.path.join(portal.STATIC, "icon.svg"))
         self.assertEqual(len(sent), 1)
+
+    def test_license(self):
+        """The license can be read by anyone, as plain text, and every page links to it and to
+        this version's source code (AGPL section 13)."""
+        for path in ("/license", "/LICENSE"):
+            with self.subTest(path=path):
+                a = req("GET", path)
+                self.assertEqual(a.status, 200)
+                self.assertTrue(a.header("Content-Type").startswith("text/plain"))
+                self.assertIn(b"GNU AFFERO GENERAL PUBLIC LICENSE", a.body)
+                self.assertIsNotNone(a.header("Content-Security-Policy"), "the usual security headers")
+        for path in ("/license/", "/license/../portal.py", "/licenses", "/License"):
+            with self.subTest(path=path):
+                self.assertNotEqual(req("GET", path).status, 200)
+        page = req("GET", "/").body.decode()
+        self.assertIn('href="/license"', page)
+        self.assertIn('href="' + version.source_url() + '"', page)
+        self.assertNotIn('href="/source"', page, "the source link is filled in")
 
     def test_own_files_work(self):
         for path in ("/", "/static/app.js", "/static/icon.svg", "/help/", "/help/img/icon.svg"):

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The "Restore a Backup" dialog.
 
 Page 1 lists one server's backups (newest first) with their date, time, size, how they were

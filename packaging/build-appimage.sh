@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 # Builds dist/Minecraft_Server_Manager-x86_64.AppImage: one file that runs the app on any
 # x86-64 Linux desktop, with no Python, GTK or libadwaita needed on the computer.
 #
@@ -60,7 +62,7 @@ find "$U/share/icons" -mindepth 1 -maxdepth 1 ! -name Adwaita ! -name hicolor -e
 # ---- 4. the app ------------------------------------------------------------------------
 echo ">> Adding the app"
 mkdir -p "$U/share/mc-server-manager"
-cp "$ROOT"/*.py "$ROOT/VERSION" "$ROOT/CHANGELOG.md" "$U/share/mc-server-manager/"
+cp "$ROOT"/*.py "$ROOT/VERSION" "$ROOT/CHANGELOG.md" "$ROOT/LICENSE" "$U/share/mc-server-manager/"
 cp -r "$ROOT/docs" "$U/share/mc-server-manager/docs"
 cp -r "$ROOT/portal" "$U/share/mc-server-manager/portal"
 cp "$PKG/AppRun" "$APPDIR/AppRun"

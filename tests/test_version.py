@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The version: well formed, matching the changelog, used by the app, and raised on every commit."""
 import datetime
 import os
@@ -50,7 +52,7 @@ class Version(unittest.TestCase):
         self.assertIn('"version": version.VERSION', read("actions.py"))
         self.assertIn("S.version", read("portal/app.js"))
         self.assertIn('"$ROOT/VERSION" "$ROOT/CHANGELOG.md"', read("packaging/build-appimage.sh"))
-        self.assertIn('("VERSION", "CHANGELOG.md")', read("system.py"))
+        self.assertIn('("VERSION", "CHANGELOG.md", "LICENSE")', read("system.py"))
         self.assertTrue(version.changes(), "What's New has this version's changes")
 
 

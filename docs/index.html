@@ -1,4 +1,6 @@
 <!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later
+     Copyright (C) 2026 NickLeStrange -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -175,7 +177,7 @@ mark { background: #ffe36a; color: #000; }
 .top-btn { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: none; }
 .top-btn.show { display: block; }
 footer { text-align: center; font-size: .85rem; color: var(--muted); padding: 12px 20px 40px; }
-footer .panel { display: inline-block; max-width: 900px; }
+footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
 #no-results { display: none; }
 
 /* ---- settings dictionary ---- */
@@ -932,6 +934,7 @@ footer .panel { display: inline-block; max-width: 900px; }
 
 <footer>
   <div class="panel">Minecraft is a trademark of Mojang Synergies AB. Minecraft Server Manager and this guide are not official Minecraft products, and are not approved by or associated with Mojang or Microsoft. Vanilla Tweaks and Bedrock Tweaks are independent fan websites.</div>
+  <div class="panel">Minecraft Server Manager is free software: you can use it, read and change its code, and share it under the <a href="../LICENSE">GNU Affero General Public License, version 3 or later</a>. If you share a changed version, or let people use a changed web portal over a network, you must offer them its source code under the same license. The source code is on <a href="https://github.com/NickLeStrange/minecraft-server-manager">GitHub</a>.</div>
 </footer>
 
 <button class="btn top-btn" id="top" title="Back to top">▲ Top</button>

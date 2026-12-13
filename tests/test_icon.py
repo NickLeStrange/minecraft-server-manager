@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The app's icon is the same everywhere it's shown, and the tray can draw it."""
 import os
 import sys

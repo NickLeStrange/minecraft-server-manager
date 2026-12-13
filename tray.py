@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """A system tray icon for GTK 4, without extra libraries.
 
 GTK 4 has no tray API. Desktops show tray icons through the

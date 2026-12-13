@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Portal users and the activity log, in the Remote Access dialog.
 
 Anyone can look (the list comes from the service), but every change goes through the set-up

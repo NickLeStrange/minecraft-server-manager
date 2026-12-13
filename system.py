@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Sets up (and removes) the system-wide background service needed for remote access.
 
 Run as root through pkexec, so the system password is asked for every change. The desktop app
@@ -261,7 +263,7 @@ def install_release(kind, source):
             app = os.path.join(root, "app")
             os.makedirs(app)
             # links are skipped: root must never copy a file it was pointed at somewhere else
-            for f in glob.glob(os.path.join(source, "*.py")) + [os.path.join(source, n) for n in ("VERSION", "CHANGELOG.md")]:
+            for f in glob.glob(os.path.join(source, "*.py")) + [os.path.join(source, n) for n in ("VERSION", "CHANGELOG.md", "LICENSE")]:
                 if not os.path.islink(f) and os.path.isfile(f):
                     shutil.copy2(f, app, follow_symlinks=False)
             docs = os.path.join(source, "docs")

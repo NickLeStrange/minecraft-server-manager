@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Authenticator app codes (TOTP, RFC 6238): the 6-digit code that changes every 30 seconds.
 
 A portal user's authenticator app and the service share a secret (20 random bytes, shown to the

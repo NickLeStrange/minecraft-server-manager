@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The shared action layer: everything that can be done to the servers, in one place.
 
 The background service (service.py) creates one Host. The Host owns the servers (one

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """A small QR code maker (ISO/IEC 18004), for showing authenticator app links to scan.
 
 Only what that needs: byte mode, error correction level M, versions 1-10 (up to 213 bytes).

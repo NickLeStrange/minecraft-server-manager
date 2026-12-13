@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The "Remote Access" dialog: sets up (or removes) what remote access needs.
 
 Remote access means the servers run in a system-wide background service as their own user

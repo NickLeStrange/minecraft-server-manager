@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 # Switches on (or updates) the repository's rulesets from .github/rulesets/*.json:
 #   main.json          main can't be deleted or rewritten; changes from anyone but the repo's
 #                      admins need a pull request approved by the code owner, with the tests passing

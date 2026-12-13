@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The web portal's server side, run inside the system service.
 
 Caddy is the only thing on the network: it answers browsers over HTTPS and passes requests on to
@@ -39,6 +41,7 @@ import socket
 import socketserver
 import threading
 import time
+from html import escape as html_escape
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
@@ -48,6 +51,7 @@ import actions
 import qr
 import totp
 import users as U
+import version
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "portal")
@@ -603,6 +607,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(os.path.join(root, rel), cache=True)
         if path == "/help":
             return self.send(301, b"", headers=[("Location", "/help/")])
+        if path in ("/license", "/LICENSE"):    # the guide links ../LICENSE from /help/
+            return self.license()
         raise Reject(404, "Not found.")
 
     def index(self):
@@ -616,7 +622,16 @@ class Handler(BaseHTTPRequestHandler):
         v = static_version().encode()
         for name in (b"app.js", b"app.css"):
             page = page.replace(b'"/static/' + name + b'"', b'"/static/' + name + b"?v=" + v + b'"')
+        # the footer's link to this version's source code (AGPL section 13)
+        page = page.replace(b'href="/source"', b'href="' + html_escape(version.source_url()).encode() + b'"')
         self.send(200, page, "text/html; charset=utf-8")
+
+    def license(self):
+        """The app's license (GNU AGPL v3 or later), as plain text. Anyone may read it."""
+        text = version.license_text()
+        if not text:
+            raise Reject(404, "Not found.")
+        self.send(200, text.encode(), "text/plain; charset=utf-8", cache=True)
 
     def file(self, full, cache=False):
         """Send a file from the app's own folders."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Web portal users: who may sign in, with what password and authenticator app, and what they
 may do; plus the activity log.
 

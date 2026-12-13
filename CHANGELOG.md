@@ -4,6 +4,16 @@ Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINO
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.2.0 - 2026-12-13
+
+- Minecraft Server Manager is now free software under the GNU Affero General Public License,
+  version 3 or later. You can use it, read and change its code, and share it; shared or
+  network-run changed versions must offer their source code under the same license.
+- The license is shown in the About dialog (Legal), on the web portal (at the bottom of every
+  page, with a link to this version's source code) and in the user guide, and ships with the
+  AppImage and the background service.
+- Every source file carries an SPDX license identifier.
+
 ## 1.1.5 - 2026-12-13
 
 - Repository protection: the maintainer reviews every change (CODEOWNERS), the tests run for

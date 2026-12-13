@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2026 NickLeStrange */
 /* Minecraft Server Manager: the web portal.
  *
  * One page. It signs in (password, then the authenticator app's code), opens the live event

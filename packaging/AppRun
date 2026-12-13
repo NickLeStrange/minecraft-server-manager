@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 # Start script of the Minecraft Server Manager AppImage.
 #
 # The AppImage carries its own Python, GTK 4 and libadwaita (from conda-forge) in usr/, so it

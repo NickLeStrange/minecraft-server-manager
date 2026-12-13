@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The web portal must be able to do everything the desktop app can (feature parity).
 
 Every action the service offers is something the app can do. This fails if one isn't used by

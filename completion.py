@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Command auto-complete for the console.
 
 Java: the server jar can export its own complete command tree and registries (items, entities,

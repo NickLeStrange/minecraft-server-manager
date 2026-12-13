@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The app's version, from the VERSION file, and its changes, from CHANGELOG.md.
 
 Versions are MAJOR.MINOR.PATCH (semantic versioning): PATCH goes up for fixes, MINOR for new
@@ -25,6 +27,30 @@ def _read_version():
 
 
 VERSION = _read_version()
+
+# The app is free software under the GNU Affero General Public License, version 3 or later
+# (LICENSE). The app and the web portal show the license and link to the source code.
+LICENSE_NAME = "GNU Affero General Public License, version 3 or later"
+LICENSE_SPDX = "AGPL-3.0-or-later"
+LICENSE_FILE = os.path.join(HERE, "LICENSE")
+# Where this version's source code is. If you share a changed version of the app, or let people
+# use a changed portal over a network, point this at your own changed source (AGPL section 13).
+SOURCE_URL = "https://github.com/NickLeStrange/minecraft-server-manager"
+
+
+def source_url(v=None):
+    """Where the source code of this version (or the version v) can be read and downloaded."""
+    v = v or VERSION
+    return f"{SOURCE_URL}/tree/v{v}" if parse(v) and v != "0.0.0" else SOURCE_URL
+
+
+def license_text():
+    """The full license text (empty if the LICENSE file is missing)."""
+    try:
+        with open(LICENSE_FILE, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def parse(v):

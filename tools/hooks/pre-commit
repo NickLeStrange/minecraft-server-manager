@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Refuse a commit that doesn't raise the app's version.
 
 Every commit must stage a VERSION higher than the last commit's (MAJOR.MINOR.PATCH: PATCH for

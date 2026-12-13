@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """The background service: keeps the servers running, whether or not the app's window is open.
 
 It owns every server through one actions.Host and answers on a Unix socket that only this user

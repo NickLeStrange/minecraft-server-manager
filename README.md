@@ -11,6 +11,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![GTK 4](https://img.shields.io/badge/GTK_4-libadwaita-4a86cf?logo=gnome&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-3776ab?logo=python&logoColor=white)
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
+[![License: AGPL v3 or later](https://img.shields.io/badge/License-AGPL_v3+-a42e2b)](LICENSE)
 
 [Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
 
@@ -314,10 +315,10 @@ the docstring at the top of each file.
 | `remote_ui.py` | The "Remote Access" dialog. |
 | `portal.py` | The web portal's server side, inside the service: sign-in, sessions, the live events, uploads and the page's files. |
 | `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
-| `version.py` | The app's version (from `VERSION`) and its changes (from `CHANGELOG.md`). |
+| `version.py` | The app's version (from `VERSION`) and its changes (from `CHANGELOG.md`), the license, and where this version's source code is. |
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -342,3 +343,24 @@ threads via `core.run_async`. Widgets are only changed on the GTK main thread, a
 schedules a call there.
 
 </details>
+
+## License
+
+Minecraft Server Manager is free software, licensed under the
+[GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`).
+
+- **You can** use it for anything, read the code, change it, and share it, changed or not.
+- **If you share it** (an AppImage, a copy, a fork), you must include the license and offer the
+  complete source code, including your changes, under the same license.
+- **If you run a changed version** where people use it over a network, such as the web portal,
+  you must offer those people your changed source code too. The portal links to the source of
+  the version it runs; if you change it, point `SOURCE_URL` in `version.py` at your own source.
+- It comes with **no warranty**.
+
+No license can make people send their changes back here, but the AGPL makes sure the changes
+stay free and visible to everyone who gets or uses them. Pull requests are welcome; by sending
+one you agree that your contribution is licensed under the same terms.
+
+The license is shown in the About dialog (Legal), on the portal at `/license` (linked at the bottom
+of every page), and in the user guide. Each source file starts with
+`SPDX-License-Identifier: AGPL-3.0-or-later`.

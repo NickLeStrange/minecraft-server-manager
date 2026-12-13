@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Packs made for another Minecraft version: found, added turned off, turned off before a start,
 and left on when the user turns them on anyway. Run: python3 -m unittest discover tests"""
 

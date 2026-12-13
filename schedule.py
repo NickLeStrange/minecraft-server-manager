@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 NickLeStrange
 """Scheduled messages, scheduled restarts and backups (making, listing, checking, restoring).
 
 Message templates are shared by all servers (AppConfig.data["templates"]). Each server's own
