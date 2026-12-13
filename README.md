@@ -13,7 +13,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 [![License: AGPL v3 or later](https://img.shields.io/badge/License-AGPL_v3+-a42e2b)](LICENSE)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](#user-guide) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -146,8 +146,24 @@ the release with the changelog as its notes, and attaches the AppImage and its c
 
 ## User guide
 
-A friendly, illustrated guide for players is in [`docs/index.html`](docs/index.html). Open it from
-the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any web browser.
+A friendly, illustrated guide for players is on the
+**[wiki](https://github.com/NickLeStrange/minecraft-server-manager/wiki)**. Start at its Home page:
+it takes you from checking your computer to your first server, page by page.
+
+The same guide comes with the app, so it works without the internet: open it with
+**☰ → User Guide** or <kbd>F1</kbd>, or open [`docs/index.html`](docs/index.html) in any web
+browser.
+
+### The wiki
+
+The wiki is built from `docs/index.html`, so the guide is only ever written in one place. After
+changing the guide, rebuild the wiki and publish it:
+
+```bash
+git clone https://github.com/NickLeStrange/minecraft-server-manager.wiki.git ../wiki
+python3 tools/build-wiki.py ../wiki
+cd ../wiki && git add -A && git commit -m "Update from the user guide" && git push
+```
 
 ## Full feature list
 
@@ -318,7 +334,8 @@ the docstring at the top of each file.
 | `version.py` | The app's version (from `VERSION`) and its changes (from `CHANGELOG.md`), the license, and where this version's source code is. |
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
