@@ -42,7 +42,10 @@ class ServiceError(Exception):
 
 
 def system_mode():
-    """True when remote access is set up, so the servers run in the system service."""
+    """True when remote access is set up, so the servers run in the system service.
+    MCSM_USER_SERVICE=1 uses a per-user service anyway (for development and tests)."""
+    if os.environ.get("MCSM_USER_SERVICE") == "1":
+        return False
     return service.install_info() is not None
 
 

@@ -545,13 +545,16 @@ def wait_for_service(expect):
     raise Fail("The service didn't start. Its log is above.")
 
 
-def ask_service(name, params=None):
-    """Ask the system service something (as root) and return the answer."""
+def ask_service(name, params=None, who=None):
+    """Ask the system service something (as root) and return the answer. who: the user name
+    to put in the activity log for it."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(15)
     s.connect(SOCKET)
+    calls = ([("service.identify", {"user": who})] if who else []) + [(name, params or {})]
     try:
-        s.sendall((json.dumps({"id": 1, "call": name, "params": params or {}}) + "\n").encode())
+        for i, (call, p) in enumerate(calls, 1):
+            s.sendall((json.dumps({"id": i, "call": call, "params": p}) + "\n").encode())
         buf = b""
         while True:
             data = s.recv(65536)
@@ -561,10 +564,11 @@ def ask_service(name, params=None):
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 msg = json.loads(line)
-                if msg.get("id") == 1 and "progress" not in msg:
+                if msg.get("id") in range(1, len(calls) + 1) and "progress" not in msg:
                     if not msg.get("ok"):
                         raise Fail(msg.get("error"))
-                    return msg.get("value")
+                    if msg["id"] == len(calls):
+                        return msg.get("value")
     finally:
         s.close()
 
@@ -749,6 +753,35 @@ def cmd_uninstall(_args):
     say(f"DONE: Remote access is removed. Your servers are back in {home}.")
 
 
+# What the app may ask for through `call` (changes to portal users and settings, which need the
+# owner's password each time)
+CALL_PREFIXES = ("users.",)
+MAX_CALL = 64 * 1024
+
+
+def cmd_call(_args):
+    """Pass one change to the service as root, after polkit asked for the owner's password.
+    The request ({"call": name, "params": {...}}) comes on standard input, so nothing secret
+    is on the command line; the answer is printed as a RESULT: line of JSON."""
+    o = owner()
+    installed_by(o)
+    text = sys.stdin.read(MAX_CALL + 1)
+    if len(text) > MAX_CALL:
+        raise Fail("The request is too long.")
+    try:
+        req = json.loads(text or "null")
+    except ValueError:
+        raise Fail("Bad request.") from None
+    if (not isinstance(req, dict) or not isinstance(req.get("call"), str)
+            or not req["call"].startswith(CALL_PREFIXES) or not isinstance(req.get("params", {}), dict)):
+        raise Fail("That can't be changed this way.")
+    try:
+        value = ask_service(req["call"], req.get("params", {}), who=o.pw_name)
+    except OSError:
+        raise Fail("The service isn't running.") from None
+    print("RESULT: " + json.dumps(value), flush=True)
+
+
 def cmd_check(_args):
     """Print what install would do, as JSON (no root needed)."""
     print(json.dumps(plan(owner())))
@@ -764,10 +797,11 @@ def main():
         p.add_argument("--source", required=True)
     sub.add_parser("uninstall")
     sub.add_parser("check")
+    sub.add_parser("call")
     args = ap.parse_args()
     os.umask(0o022)
     try:
-        {"install": cmd_install, "update": cmd_update, "uninstall": cmd_uninstall, "check": cmd_check}[args.cmd](args)
+        {"install": cmd_install, "update": cmd_update, "uninstall": cmd_uninstall, "check": cmd_check, "call": cmd_call}[args.cmd](args)
     except Fail as e:
         say(f"FAILED: {e}")
         return 1

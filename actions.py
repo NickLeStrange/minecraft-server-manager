@@ -33,6 +33,7 @@ import completion
 import core
 import packs
 import schedule as S
+import users as U
 from core import State
 
 # --------------------------------------------------------------------------
@@ -56,7 +57,15 @@ PERMS = {
     "update": "Update the server software",
     "create": "Set up new servers",
     "remove": "Remove servers from the list (their files are kept)",
+    "audit": "See the activity log (who did what, and when)",
+    "users": "Add, change and remove portal users (only giving permissions, servers and commands "
+             "they have themselves)",
 }
+# Not given to users directly: seeing the user list (comes with "users", and the desktop owner has it)
+USERS_VIEW = "users.view"
+# Not written to the activity log: they only look things up
+NO_AUDIT = {"versions.java", "versions.bedrock", "backups.inspect", "server.note"}
+QUIET_PERMS = {"view", USERS_VIEW, "audit"}
 # Things only the desktop app's owner may do: they reach outside the servers' own folders (any
 # folder on the computer, a Java program of their choice, writing to the console as the app).
 LOCAL = "local"
@@ -88,11 +97,23 @@ class Session:
     they may send (None = any; otherwise a set of command names such as {"say", "kick"}).
     """
 
-    def __init__(self, name, perms, servers=None, commands=None):
-        """See the class docstring."""
+    def __init__(self, name, perms, servers=None, commands=None, user=None, root=False):
+        """See the class docstring. user: the portal user's name (their permissions are kept up
+        to date from the user list on every action). root: the system's administrator, through
+        the set-up helper after the owner typed their password."""
         self.id = uuidlib.uuid4().hex[:12]
         self.name = name
+        self.user = user
+        self.root = root
+        self.epoch = self.rev = None
+        self.revoked = False
+        self.set_grants(perms, servers, commands)
+
+    def set_grants(self, perms, servers, commands):
+        """What this session may do (see the class docstring)."""
         self.perms = set(perms)
+        if "users" in self.perms:
+            self.perms.add(USERS_VIEW)
         self.servers = None if servers is None else set(servers)
         self.commands = None if commands is None else {c.lower() for c in commands}
 
@@ -111,8 +132,21 @@ class Session:
 
 
 def owner_session(name="desktop"):
-    """A session with every permission, for the desktop app's owner."""
-    return Session(name, set(PERMS) | {LOCAL})
+    """A session for the desktop app's owner: every permission except changing portal users,
+    which goes through the set-up helper so the owner's password is asked each time."""
+    return Session(name, (set(PERMS) - {"users"}) | {LOCAL, USERS_VIEW})
+
+
+def root_session(name="administrator"):
+    """A session for root (the set-up helper): every permission."""
+    return Session(name, set(PERMS) | {LOCAL, USERS_VIEW}, root=True)
+
+
+def user_session(name, record):
+    """A session for a portal user who has just signed in."""
+    s = Session(name, record["perms"], record["servers"], record["commands"], user=name)
+    s.epoch, s.rev = record["epoch"], record["rev"]
+    return s
 
 
 class ActionError(Exception):
@@ -319,6 +353,9 @@ class Host:
         self._bedrock_links = {}   # "release"/"preview" -> download link (from versions.bedrock)
         self._scans = {}           # (server id, backup file) -> (file mtime, inspect result)
         self._completion_running = set()
+        portal = os.path.join(core.CONFIG_DIR, "portal")
+        self.users = U.UserStore(portal) if SYSTEM else None
+        self.audit = U.AuditLog(portal) if SYSTEM else None
         for s in self.cfg.servers:
             self._make_ctrl(s)
         self._sync_cfg()
@@ -502,6 +539,11 @@ class Host:
             return reply(False, f"Unknown action “{name}”.")
         if not isinstance(params, dict):
             return reply(False, "Bad parameters.")
+        if session.user is not None and not self._refresh(session):
+            return reply(False, "You've been signed out. Sign in again.")
+        if self.audit is not None and name not in NO_AUDIT and not (
+                not callable(a.perm) and a.perm in QUIET_PERMS):
+            reply = self._audited(session, name, params, reply)
         c = None
         sid = None
         if a.server:
@@ -518,7 +560,7 @@ class Host:
             res = a.fn(self, c, params, ctx)
             if not a.job:
                 ctx.done(res)
-        except ActionError as e:
+        except (ActionError, U.UserError) as e:
             ctx.fail(e)
         except Exception as e:  # noqa: BLE001 - a bug must not stop the service
             traceback.print_exc()
@@ -526,6 +568,28 @@ class Host:
         finally:
             self._by = None
             self._sync_soon()
+
+    def _refresh(self, session):
+        """Bring a portal user's session up to date with the user list; False if they may no
+        longer use it (removed, turned off, or their password or authenticator changed)."""
+        rec = self.users.get(session.user) if self.users else None
+        if session.revoked or rec is None or rec.get("disabled") or rec["epoch"] != session.epoch:
+            session.revoked = True
+            return False
+        if rec["rev"] != session.rev:
+            session.set_grants(rec["perms"], rec["servers"], rec["commands"])
+            session.rev = rec["rev"]
+        return True
+
+    def _audited(self, session, name, params, reply):
+        """reply, also writing the outcome to the activity log."""
+        def logged(ok, value):
+            """Log, then answer."""
+            self.audit.add(session.name, name, params.get("server"),
+                           {k: v for k, v in params.items() if k != "server"}, ok,
+                           None if ok else value, getattr(session, "ip", None))
+            reply(ok, value)
+        return logged
 
     def _job(self, ctx, fn, then=None):
         """Run fn(progress) in a worker thread and answer the call with its result.
@@ -612,6 +676,10 @@ class Host:
             self.cfg.servers.append(cfg)
             self.save()
             c = self._make_ctrl(cfg)
+            if ctx.session.servers is not None:      # a user limited to some servers: add this one
+                ctx.session.servers.add(cfg["id"])
+                if ctx.session.user and self.users:
+                    self.users.add_server(ctx.session.user, cfg["id"])
             c.info(f"Server '{name}' added in {d}. Press Start to run it.")
             self.emit({"ev": "servers", "added": self.snapshot(c)})
             return {"id": cfg["id"]}
@@ -1217,6 +1285,98 @@ class Host:
             raise ActionError("No message to send.")
         t = _clean_template(dict(t, id=t.get("id") or "test", name=t.get("name") or "Test"))
         return self.scheduler.send(c, t, left=_int(p, "left", 0, 86400, 300), force=_bool(p, "force", True))
+
+    # ---- portal users and the activity log ---------------------------------------------
+    def _store(self):
+        """The user list (ActionError if remote access isn't set up)."""
+        if self.users is None:
+            raise ActionError("Portal users need remote access to be set up.")
+        return self.users
+
+    def _target(self, session, p):
+        """The user an action changes: they must exist, not be the one asking, and have no more
+        than the one asking has (so nobody can change someone with more rights)."""
+        name = p.get("name")
+        rec = self._store().get(name)
+        if rec is None:
+            raise ActionError("There's no such user.")
+        if session.user is not None and name == session.user:
+            raise ActionError("You can't change your own account here.")
+        if not session.root and not U.within(session, rec["perms"], rec["servers"], rec["commands"]):
+            raise ActionError("That user has permissions you don't have, so you can't change them.")
+        return name
+
+    def _grants(self, session, p):
+        """The permissions, servers and commands in p, checked, and no more than session has."""
+        perms, servers, commands = U.clean_grants(p, PERMS)
+        if not session.root and not U.within(session, perms, servers, commands):
+            raise ActionError("You can only give permissions, servers and commands you have yourself.")
+        return perms, servers, commands
+
+    @action("users.list", USERS_VIEW, server=False)
+    def _users_list(self, _c, _p, _ctx):
+        """Every portal user (no passwords or secrets), and the permissions there are."""
+        return {"users": self._store().list(), "perms": PERMS}
+
+    @action("users.create", "users", server=False)
+    def _users_create(self, _c, p, ctx):
+        """Add a user: name, password, perms, servers (None = all), commands (None = any) and
+        optionally totp_secret (an authenticator app already set up; otherwise it's set up at
+        their first sign-in)."""
+        perms, servers, commands = self._grants(ctx.session, p)
+        self._store().create(p.get("name"), p.get("password"), perms, servers, commands,
+                             ctx.session.name, p.get("totp_secret"))
+        return self.users.public(p["name"])
+
+    @action("users.update", "users", server=False)
+    def _users_update(self, _c, p, ctx):
+        """Change what a user may do (perms, servers and commands together) and/or turn their
+        account off or on (disabled)."""
+        name = self._target(ctx.session, p)
+        kw = {}
+        if "perms" in p:
+            kw["perms"], kw["servers"], kw["commands"] = self._grants(ctx.session, p)
+        if "disabled" in p:
+            kw["disabled"] = _bool(p, "disabled")
+        self.users.update(name, **kw)
+        return self.users.public(name)
+
+    @action("users.set_password", "users", server=False)
+    def _users_password(self, _c, p, ctx):
+        """Give a user a new password (they're signed out everywhere)."""
+        name = self._target(ctx.session, p)
+        self.users.set_password(name, p.get("password"))
+        return True
+
+    @action("users.reset_totp", "users", server=False)
+    def _users_totp(self, _c, p, ctx):
+        """Set a user's authenticator (totp_secret), or clear it so they set one up at their
+        next sign-in. They're signed out everywhere."""
+        name = self._target(ctx.session, p)
+        self.users.set_totp(name, p.get("totp_secret"))
+        return True
+
+    @action("users.unlock", "users", server=False)
+    def _users_unlock(self, _c, p, ctx):
+        """Let a user who was locked out (too many wrong tries) sign in again now."""
+        self.users.unlock(self._target(ctx.session, p))
+        return True
+
+    @action("users.delete", "users", server=False)
+    def _users_delete(self, _c, p, ctx):
+        """Remove a user (they're signed out everywhere)."""
+        self.users.delete(self._target(ctx.session, p))
+        return True
+
+    @action("audit.list", "audit", server=False)
+    def _audit_list(self, _c, p, _ctx):
+        """The newest activity log entries (limit, and before: a time to page back from)."""
+        if self.audit is None:
+            raise ActionError("The activity log needs remote access to be set up.")
+        before = p.get("before")
+        if before is not None and not isinstance(before, (int, float)):
+            raise ActionError("Bad time.")
+        return self.audit.recent(_int(p, "limit", 1, 500, 200), before)
 
 
 def _commands_json(cmds):

@@ -67,6 +67,12 @@ the app with **☰ → User Guide** or <kbd>F1</kbd>, or open the file in any we
   originals are deleted), and installs Caddy from its official repository, switched off.
   Every change asks for the system password (pkexec with a polkit rule). It can be
   removed again, which puts the servers back in your home folder.
+- **Portal users (☰ → Remote Access…):** the people who'll sign in to the web portal, each
+  with a password (scrypt hash, at least 12 characters) and an authenticator app (TOTP codes,
+  set up with a QR code), and their own permissions: what they may do, which servers, and
+  optionally which console commands. Users who manage others can only give what they have.
+  Five wrong tries lock a user out for 15 minutes. An activity log records every change and
+  sign-in, without passwords or keys. Every change from the app asks for the system password.
 - **Run in the background:** an option in the menu (off by default). When it's on, closing or
   minimizing the window hides it to a system tray icon (servers keep running). Click the icon
   to show the window again, or right-click for server status and Quit. Uses the
@@ -148,6 +154,10 @@ the docstring at the top of each file.
 | `client.py` | The window's connection to the service, and mirrors of the servers that the window shows. |
 | `system.py` | Sets up and removes remote access (the system user, the systemd service, moving the servers, Caddy). Runs as root through pkexec, using only Python's standard library. |
 | `remote_ui.py` | The "Remote Access" dialog. |
+| `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
+| `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
+| `totp.py` | Authenticator app codes (RFC 6238). |
+| `qr.py` | Makes QR codes (for setting up authenticator apps). |
 | `core.py` | The servers themselves: downloading, starting and stopping, console output, players, `server.properties`. No widgets. |
 | `packs.py` | Data packs, resource packs and Bedrock add-ons. It also shares a resource pack with players over HTTP. |
 | `completion.py` | Auto-complete in the command box, for both Java and Bedrock. |

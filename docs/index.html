@@ -356,6 +356,19 @@ footer .panel { display: inline-block; max-width: 900px; }
       <p>Once remote access is set up, closing the app never stops the background service: it keeps running for the portal. <b>Stop Servers &amp; Quit</b> stops your servers, but the service itself keeps going.</p>
       <div class="callout note"><b class="t">Updating and removing</b>When you update the app, <b>☰ → Remote Access…</b> says an update is ready for the background service. Updating it stops any running servers safely, and you start them again afterwards. <b>Remove…</b> puts everything back as it was: your servers move back to <code>MinecraftServers</code> in your home folder (checked first), and the mcserver user, the service and Caddy are removed.</div>
 
+      <h3>Portal users</h3>
+      <p>Once remote access is set up, <b>☰ → Remote Access…</b> lists the <b>portal users</b>: the people who'll be able to sign in to the web portal. Click <b>+</b> to add one, or click a user to change them. Your computer asks for <b>your password</b> for every change.</p>
+      <ul>
+        <li><b>User name and password.</b> The password needs at least 12 characters. A short sentence is easy to remember and hard to guess.</li>
+        <li><b>Authenticator app.</b> Signing in also takes a 6-digit code from an app on the person's phone (such as Google Authenticator, Microsoft Authenticator, Aegis or 2FAS), so a password on its own isn't enough. Scan the QR code with the app, or type the key under it, then type the code the app shows: the user is only added once the code is right. If you switch off <b>Set up their authenticator app now</b>, they set it up the first time they sign in instead, so only do that if you hand them the password yourself.</li>
+        <li><b>What they may do.</b> Switch on each thing the person may do: start and stop servers, send console commands, change settings, packs or schedules, make, restore or delete backups, set up or remove servers, see the activity log, or manage other users. Everyone can see the servers they have access to.</li>
+        <li><b>Console commands.</b> Switch off <b>Any command</b> to list the only commands they may send, such as <code>say list tell</code>. Leave <code>execute</code>, <code>function</code> and <code>schedule</code> out of a limited list: each of them can run any other command.</li>
+        <li><b>Servers.</b> Switch off <b>All servers</b> to choose which servers they can use. Servers they set up themselves are added to their list.</li>
+      </ul>
+      <p>On a user's page you can also turn their account off (they're signed out at once), unlock them after too many wrong tries, give them a new password, set up their authenticator app again if they lose their phone, or remove them. A user who manages other users can only give the permissions, servers and commands they have themselves, and can't change anyone who has more.</p>
+      <div class="callout note"><b class="t">Wrong passwords</b>After 5 wrong passwords or codes in a row, a user is locked out for 15 minutes. You can unlock them sooner from their page.</div>
+      <p><b>Activity</b> lists who changed what and when: changes from this app and from the portal, sign-ins, and anything that was refused. Passwords and authenticator keys are never written to it.</p>
+
       <h3>Keeping the app running in the background</h3>
       <p>Want your servers to keep running without the app's window in the way? Open the menu <b>☰</b> and switch on <b>Run in Background (System Tray)</b>. It's off until you turn it on. Then:</p>
       <ul>

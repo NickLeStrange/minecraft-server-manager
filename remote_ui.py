@@ -25,6 +25,7 @@ from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
 import client  # noqa: E402
 import core  # noqa: E402
 import service  # noqa: E402
+import users_ui  # noqa: E402
 from core import State  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -192,9 +193,18 @@ class RemoteAccessDialog(Adw.Dialog):
         page.add(g)
 
         p = Adw.PreferencesGroup(title="Web portal")
-        p.add(_row("Off", "Turning the portal on, and choosing who can use it, comes in the next update of the app.",
-                   "network-offline-symbolic"))
+        p.add(_row("Off", "Turning the portal on comes in the next update of the app. You can already add the "
+                   "people who'll use it below.", "network-offline-symbolic"))
         page.add(p)
+
+        page.add(users_ui.UsersGroup(self))
+        a = Adw.PreferencesGroup()
+        act = Adw.ActionRow(title="Activity", subtitle="Who changed what, and when", activatable=True)
+        act.add_prefix(Gtk.Image(icon_name="document-open-recent-symbolic"))
+        act.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        act.connect("activated", lambda *_: users_ui.ActivityPage(self))
+        a.add(act)
+        page.add(a)
 
         r = Adw.PreferencesGroup(title="Remove remote access")
         rr = _row("Put everything back as it was",

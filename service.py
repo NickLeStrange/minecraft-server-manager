@@ -28,6 +28,7 @@ import json
 import os
 import pwd
 import queue
+import re
 import signal
 import socket
 import stat
@@ -128,7 +129,9 @@ class Connection:
             name = pwd.getpwuid(uid).pw_name
         except KeyError:
             name = str(uid)
-        self.session = actions.owner_session(f"{name} (desktop)")
+        # root is the set-up helper, run through pkexec after the owner typed their password
+        self.session = (actions.root_session("administrator") if uid == 0 and SYSTEM
+                        else actions.owner_session(f"{name} (desktop)"))
         self.out = queue.Queue(MAX_QUEUE)
         self.closed = False
         threading.Thread(target=self._read, daemon=True).start()
@@ -378,6 +381,19 @@ def _service_hello(host, _c, _p, ctx):
     """The service's protocol version and this connection's session id."""
     return {"protocol": PROTOCOL, "session": ctx.session.id, "pid": os.getpid(), "code": CODE_ID,
             "system": SYSTEM}
+
+
+@actions.action("service.identify", "view", server=False)
+def _service_identify(host, _c, p, ctx):
+    """For the set-up helper (root only): name the person whose password allowed this, so the
+    activity log says who made the change."""
+    if not ctx.session.root:
+        raise actions.ActionError("You don't have permission to do that.")
+    who = p.get("user")
+    if not isinstance(who, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", who):
+        raise actions.ActionError("Bad user name.")
+    ctx.session.name = f"{who} (desktop, password confirmed)"
+    return True
 
 
 @actions.action("service.stop", actions.LOCAL, server=False)
