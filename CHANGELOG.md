@@ -4,6 +4,12 @@ Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINO
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.1.5 - 2026-12-13
+
+- Repository protection: the maintainer reviews every change (CODEOWNERS), the tests run for
+  every pull request and push, and rules for main and the version tags are ready to switch on.
+- GitHub Actions may only use GitHub's own actions, pinned to exact commits.
+
 ## 1.1.4 - 2026-12-13
 
 - The AppImage is no longer published under GitHub Packages, which suggested a container image;

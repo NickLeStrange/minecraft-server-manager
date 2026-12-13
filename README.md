@@ -277,6 +277,18 @@ changelog entry for it. Switch it on once in each copy of the repo:
 git config core.hooksPath tools/hooks
 ```
 
+### Protecting the repository
+
+Only the maintainer can change `main` or make a release. Everyone else's changes come as pull
+requests, which need the maintainer's approval (see [`.github/CODEOWNERS`](.github/CODEOWNERS))
+and passing tests ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)) before they can be
+merged. `main` can't be deleted or have its history rewritten, and only the maintainer can create,
+move or delete version tags, which start releases. These rules are kept in
+[`.github/rulesets`](.github/rulesets) and switched on with `tools/apply-rulesets.sh` (GitHub
+offers them on public repositories, or with GitHub Pro). GitHub Actions may only use GitHub's own
+actions, each pinned to an exact commit, and pull requests from forks get no secrets or write
+access.
+
 ## Notes
 
 - The servers run in a background service, not in the window. If the service itself stops,
@@ -304,6 +316,7 @@ the docstring at the top of each file.
 | `portal/` | The web portal's page: `index.html`, `app.js` and `app.css` (the guide's theme). |
 | `version.py` | The app's version (from `VERSION`) and its changes (from `CHANGELOG.md`). |
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
+| `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |

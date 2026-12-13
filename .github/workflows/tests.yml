@@ -1,0 +1,31 @@
+# Runs the tests for every pull request and every push to main. The "main" ruleset
+# (.github/rulesets/main.json) requires this check to pass before a pull request can be merged.
+#
+# Security: the action is pinned to an exact commit and the workflow can only read the code.
+# Pull requests from forks get no secrets and no write access.
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-gi gir1.2-glib-2.0 gir1.2-gdkpixbuf-2.0 librsvg2-common
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.invalid"
+          MCSM_USER_SERVICE=1 python3 -m unittest discover tests
