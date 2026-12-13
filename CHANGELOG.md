@@ -4,6 +4,11 @@ Every version of Minecraft Server Manager, newest first. Versions are MAJOR.MINO
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.1.2 - 2026-12-13
+
+- GitHub Discussions for questions, ideas and showing off set-ups, with a welcome post; the
+  README links to them.
+
 ## 1.1.1 - 2026-12-13
 
 - A security policy (SECURITY.md): which versions get security fixes, how to report a problem
