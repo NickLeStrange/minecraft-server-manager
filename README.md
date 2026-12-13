@@ -13,7 +13,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 ![Java and Bedrock](https://img.shields.io/badge/Minecraft-Java_%26_Bedrock-62b47a)
 [![License: AGPL v3 or later](https://img.shields.io/badge/License-AGPL_v3+-a42e2b)](LICENSE)
 
-[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
+[Highlights](#highlights) · [Screenshots](#screenshots) · [How it's made](#how-this-app-is-made) · [Security](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Discussions](https://github.com/NickLeStrange/minecraft-server-manager/discussions) · [Get it running](#get-it-running) · [User guide](https://github.com/NickLeStrange/minecraft-server-manager/wiki) · [Full feature list](#full-feature-list)
 
 <br>
 
@@ -100,6 +100,10 @@ are run.
 
 **Found a security problem?** Please report it privately, as described in
 [SECURITY.md](SECURITY.md), and never in a public issue.
+
+**Be kind.** Everyone taking part, in issues, pull requests and discussions, follows the
+[code of conduct](CODE_OF_CONDUCT.md) (the Contributor Covenant). It also says how to report
+behaviour that breaks it.
 
 ## Get it running
 
@@ -281,14 +285,20 @@ Servers go in `~/MinecraftServers/<name>` by default (in
 
 ## Versions
 
-The version is in [`VERSION`](VERSION) and goes up with every commit, following
+The version is in [`VERSION`](VERSION) and goes up with every change to the app or the web
+portal, following
 [semantic versioning](https://semver.org): **PATCH** for fixes, **MINOR** for new features, **MAJOR**
 for changes that break older set-ups. [`CHANGELOG.md`](CHANGELOG.md) says what changed in each
 version; the app's About dialog shows the newest entry under What's New, and the app and the web
 portal both show the version.
 
-A pre-commit hook in `tools/hooks` refuses a commit that doesn't raise the version or lacks a
-changelog entry for it. Switch it on once in each copy of the repo:
+What counts as the app is everything that ships with it: the Python files, `portal/`, the user
+guide in `docs/`, `packaging/`, `install.sh`, `CHANGELOG.md` and `LICENSE`. Changes to the
+repository alone (this README, the policies, `.github/`, the tests and `tools/`) don't need a new
+version, and don't make a release.
+
+A pre-commit hook in `tools/hooks` refuses a commit that changes the app without raising the
+version, or without a changelog entry for it. Switch it on once in each copy of the repo:
 
 ```
 git config core.hooksPath tools/hooks
@@ -335,7 +345,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct is filled in and linked. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""Refuse a commit that doesn't raise the app's version.
+"""Refuse a commit that changes the app or the portal without raising the app's version.
 
-Every commit must stage a VERSION higher than the last commit's (MAJOR.MINOR.PATCH: PATCH for
-fixes, MINOR for new features, MAJOR for changes that break older set-ups), with an entry for it
-at the top of CHANGELOG.md. Merges are let through. Switched on for a copy of the repo with:
+A commit that changes anything shipped with the app (see SHIPPED: the code, the portal, the
+user guide, the packaging, the changelog and the license) must stage a VERSION higher than the
+last commit's (MAJOR.MINOR.PATCH: PATCH for fixes, MINOR for new features, MAJOR for changes that
+break older set-ups), with an entry for it at the top of CHANGELOG.md. Commits that only change
+the repository's own files (the README, policies, .github, tests, tools) need no new version; if
+one raises it anyway, it's checked the same way. Merges are let through. Switched on with:
     git config core.hooksPath tools/hooks
 To skip it once (not normally needed): git commit --no-verify
 """
@@ -17,6 +20,16 @@ import sys
 
 VERSION_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 HEADING_RE = re.compile(r"^## (\S+) - (\d{4}-\d{2}-\d{2})\s*$", re.M)
+# What goes into the app (the AppImage, the system service's install, install.sh's shortcut):
+# the Python files at the top level, and these folders and files.
+SHIPPED_DIRS = ("portal/", "docs/", "packaging/")
+SHIPPED_FILES = {"install.sh", "VERSION", "CHANGELOG.md", "LICENSE"}
+
+
+def shipped(path):
+    """True if the file is part of the app or the portal (so changing it needs a new version)."""
+    return ("/" not in path and path.endswith(".py")) or path.startswith(SHIPPED_DIRS) \
+        or path in SHIPPED_FILES
 
 
 def git(*args):
@@ -48,18 +61,25 @@ def main():
     gitdir = git("rev-parse", "--git-dir")
     if gitdir and os.path.exists(os.path.join(gitdir.strip(), "MERGE_HEAD")):
         return
-    if not git("diff", "--cached", "--name-only"):
+    base = "HEAD~1" if amending() else "HEAD"
+    has_base = bool(git("rev-parse", "--verify", "-q", base))
+    changed = (git("diff", "--cached", "--name-only", base) if has_base
+               else git("diff", "--cached", "--name-only")) or ""
+    changed = changed.split()
+    if not changed:
         return
+    if not any(shipped(f) for f in changed):
+        return                            # only the repository's own files: no new version needed
     new_text = git("show", ":VERSION")
     new = parse(new_text)
     if new is None:
         fail("The VERSION file is missing or isn't a version like 1.2.3.")
-    base = "HEAD~1" if amending() else "HEAD"
-    old = parse(git("show", f"{base}:VERSION")) if git("rev-parse", "--verify", "-q", base) else None
+    old = parse(git("show", f"{base}:VERSION")) if has_base else None
     newv = new_text.strip()
     if old is not None and new <= old:
+        app = ", ".join(f for f in changed if shipped(f))
         fail(f"The version wasn't raised: VERSION is {newv}, and the last commit has "
-             f"{'.'.join(map(str, old))}.\n"
+             f"{'.'.join(map(str, old))}.\nThis commit changes the app: {app}\n"
              "Raise it (PATCH for a fix, MINOR for a new feature, MAJOR for a breaking change),\n"
              "add an entry for it at the top of CHANGELOG.md, stage both, and commit again.")
     log = git("show", ":CHANGELOG.md") or ""

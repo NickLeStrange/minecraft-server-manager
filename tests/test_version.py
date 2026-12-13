@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""The version: well formed, matching the changelog, used by the app, and raised on every commit."""
+"""The version: well formed, matching the changelog, used by the app, and raised by every commit
+that changes the app or the portal."""
 import datetime
 import os
 import re
@@ -112,6 +113,50 @@ class Hook(unittest.TestCase):
         r = self.commit("fix")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("wasn't raised", r.stderr)
+
+    def put(self, path, text="x\n"):
+        os.makedirs(os.path.join(self.d, os.path.dirname(path)), exist_ok=True)
+        self.write_file(path, text)
+
+    def test_repo_files_need_no_version(self):
+        """The README, policies, .github, tests and tools aren't part of the app."""
+        for path in ("README.md", "CODE_OF_CONDUCT.md", "SECURITY.md", ".github/workflows/x.yml",
+                     "tests/test_x.py", "tools/build-wiki.py", "tools/hooks/pre-commit"):
+            with self.subTest(path=path):
+                self.put(path, path + "\n")
+                r = self.commit("repo: " + path)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_app_files_need_a_version(self):
+        """The code, the portal, the guide, the packaging and the license are."""
+        for path in ("core.py", "portal/app.js", "docs/index.html", "packaging/AppRun",
+                     "install.sh", "LICENSE", "CHANGELOG.md"):
+            with self.subTest(path=path):
+                self.put(path, path + "\n")
+                r = self.commit("app: " + path)
+                self.assertNotEqual(r.returncode, 0, path)
+                self.assertIn("changes the app: " + path, r.stderr)
+                self.git("reset", "-q", "--hard")
+
+    def test_mixed_needs_a_version(self):
+        self.put("README.md")
+        self.put("portal/app.css")
+        self.assertNotEqual(self.commit("both").returncode, 0)
+
+    def test_repo_only_commit_may_still_raise_it(self):
+        self.put("README.md")
+        self.write_file("VERSION", "1.0.1\n")
+        r = self.commit("bump without changelog")
+        self.assertNotEqual(r.returncode, 0, "a raised version still needs its changelog entry")
+        self.write("1.0.1", "1.0.1", "1.0.0")
+        self.assertEqual(self.commit("bump").returncode, 0)
+
+    def test_amend_repo_only(self):
+        self.write_file("app.py", "print(2)\n")
+        self.write("1.0.1", "1.0.1", "1.0.0")
+        self.assertEqual(self.commit("fix").returncode, 0)
+        self.put("README.md")
+        self.assertEqual(self.commit("fix", "--amend").returncode, 0)
 
     def test_lowered(self):
         self.write("0.9.0", "0.9.0", "1.0.0")
