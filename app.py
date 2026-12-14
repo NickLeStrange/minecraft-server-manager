@@ -53,6 +53,8 @@ import completion  # noqa: E402
 import core  # noqa: E402
 import kits_ui  # noqa: E402
 import packs  # noqa: E402
+import playtime as PT  # noqa: E402
+import playtime_ui  # noqa: E402
 import remote_ui  # noqa: E402
 import restore_ui  # noqa: E402
 import schedule  # noqa: E402
@@ -2290,6 +2292,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.restart_banner = Adw.Banner(button_label="Cancel Restart")
         self.restart_banner.connect("button-clicked", lambda *_: self._cancel_restart())
         tv.add_top_bar(self.restart_banner)
+        # end of play time banner
+        self.play_banner = Adw.Banner()
+        tv.add_top_bar(self.play_banner)
 
         # Outer stack: empty state vs. server UI
         self.outer = Gtk.Stack()
@@ -2322,6 +2327,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(self.packs_view, "packs", "Packs", "package-x-generic-symbolic")
         self.schedule_view = schedule_ui.ScheduleView(self)
         self.stack.add_titled_with_icon(self.schedule_view, "schedule", "Schedule", "alarm-symbolic")
+        self.playtime_view = playtime_ui.PlayTimeView(self)
+        self.stack.add_titled_with_icon(self.playtime_view, "playtime", "Play Time", "preferences-system-time-symbolic")
         self.kits_view = kits_ui.KitsView(self)
         self.stack.add_titled_with_icon(self.kits_view, "kits", "Kits", "view-grid-symbolic")
         self.settings = SettingsView(self)
@@ -2391,7 +2398,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         btns = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         self.start_btn = self._btn("Start", "media-playback-start-symbolic", "suggested-action",
-                                   lambda *_: self.ctrl and self.ctrl.start())
+                                   lambda *_: self.start_server())
         self.restart_btn = self._btn("Restart", "view-refresh-symbolic", None, lambda *_: self.restart_server())
         self.stop_btn = self._btn("Stop", "media-playback-stop-symbolic", "destructive-action",
                                   lambda *_: self.ctrl and self.ctrl.stop())
@@ -2513,6 +2520,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.packs_view.load(None)
             self.schedule_view.load(None)
             self.kits_view.load(None)
+            self.playtime_view.load(None)
             self.refresh_java_banner()
             return
         self.server_dd.set_visible(True)
@@ -2538,6 +2546,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.packs_view.load(self.ctrl, force=True)
         self.schedule_view.load(self.ctrl)
         self.kits_view.load(self.ctrl)
+        self.playtime_view.load(self.ctrl)
         self._sched_seen[sid] = self._sched_fingerprint(self.ctrl)
         self.refresh_status()
         self.refresh_players()
@@ -2699,6 +2708,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.packs_view.refresh()
         if keys & {"kits", "kit_claims", "version"}:
             self.kits_view.cfg_changed()
+        if "schedule" in keys:
+            self.playtime_view.cfg_changed()
         self.refresh_status()
 
     def _sched_fingerprint(self, ctrl):
@@ -2804,8 +2815,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_resources()
         self._update_panel_visibility()
         self._update_restart_banner()
+        self._update_play_banner()
         if self.stack.get_visible_child_name() == "schedule" and self.get_visible():
             self.schedule_view.refresh()
+        if self.stack.get_visible_child_name() == "playtime" and self.get_visible():
+            self.playtime_view.refresh()
         self._update_tray()
         return True
 
@@ -2819,6 +2833,33 @@ class MainWindow(Adw.ApplicationWindow):
         m, sec = divmod(max(0, int(left + 0.5)), 60)
         self.restart_banner.set_title(f"The server restarts in {m}:{sec:02d}. Players are being warned.")
         self.restart_banner.set_revealed(True)
+
+    def _update_play_banner(self):
+        """Show the time left while players are warned that play time is ending."""
+        left = self.scheduler.play_left(self.ctrl) if self.ctrl else None
+        if left is None:
+            self.play_banner.set_revealed(False)
+            return
+        m, sec = divmod(max(0, int(left + 0.5)), 60)
+        what = "the server stops" if self.scheduler.play(self.ctrl).get("mode") == "stop" else "players are kicked"
+        self.play_banner.set_title(f"Play time ends in {m}:{sec:02d}, then {what}. Players are being warned.")
+        self.play_banner.set_revealed(True)
+
+    def start_server(self):
+        """The Start button. Outside play time (when play time stops the server), ask first."""
+        c = self.ctrl
+        if not c:
+            return
+        info = self.scheduler.play(c)
+        if not (info.get("on") and info.get("mode") == "stop" and not info.get("open")):
+            return c.start()
+        p = schedule.plan(c.cfg)["playtime"]
+        end = PT.next_end(p, time.time())
+        confirm(self, "Start outside play time?",
+                "It's outside this server's play time. If you start it now, it runs until play time ends "
+                f"{PT.say_when(end, time.time())}, then stops." if end else
+                "It's outside this server's play time, and there's none in the coming week.",
+                "Start Anyway", lambda: c.start())
 
     def _cancel_restart(self):
         """The banner's Cancel button: stop the countdown (players are told)."""

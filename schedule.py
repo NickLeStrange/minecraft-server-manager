@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""Scheduled messages, scheduled restarts and backups (making, listing, checking, restoring).
+"""Scheduled messages, scheduled restarts, play time (see playtime.py) and backups (making,
+listing, checking, restoring).
 
 Message templates are shared by all servers (AppConfig.data["templates"]). Each server's own
 plan lives in its config under "schedule":
@@ -9,7 +10,8 @@ plan lives in its config under "schedule":
      "restart":  {"enabled", "mode": "interval"|"daily", "every", "unit", "times": ["04:00"],
                   "warn": [30, 10, 5, 1], "warn_template", "countdown", "countdown_template",
                   "do_restart"},
-     "backup":   {"world", "config"}}
+     "backup":   {"world", "config"},
+     "playtime": {see playtime.py}}
 
 and its backup folder and how many automatic backups to keep are "backup_dir" and "backup_keep".
 """
@@ -29,6 +31,7 @@ import zlib
 from datetime import datetime, timedelta
 
 import core
+import playtime as PT
 from core import State
 
 # --------------------------------------------------------------------------
@@ -167,6 +170,15 @@ def default_templates():
             {"text": "Restarting in ", "color": "red"},
             {"text": "{seconds}", "color": "red", "bold": True},
             {"text": "…", "color": "red"}]},
+        {"id": "playtime-warning", "name": "Play time warning", "show": "chat", "runs": [
+            {"text": "[Server] ", "color": "gold", "bold": True},
+            {"text": "Play time ends in ", "color": "yellow"},
+            {"text": "{time}", "color": "red", "bold": True},
+            {"text": ". Time to finish up and find a safe spot!", "color": "yellow"}]},
+        {"id": "playtime-countdown", "name": "Play time countdown", "show": "chat", "runs": [
+            {"text": "Play time ends in ", "color": "red"},
+            {"text": "{seconds}", "color": "red", "bold": True},
+            {"text": "…", "color": "red"}]},
         {"id": "welcome-player", "name": "Welcome player", "show": "chat", "runs": [
             {"text": "Welcome to ", "color": "gold"},
             {"text": "{server}", "color": "yellow", "bold": True},
@@ -283,6 +295,9 @@ def plan(cfg):
     b = s.setdefault("backup", {})
     b.setdefault("world", True)
     b.setdefault("config", True)
+    pt = s.setdefault("playtime", {})
+    for k, v in PT.default().items():
+        pt.setdefault(k, v)
     return s
 
 
@@ -756,6 +771,11 @@ class _ServerState:
         self.counted = set()
         self.last_fire = 0.0
         self.last_error = None    # the last problem reported, so it isn't repeated every tick
+        # play time (see playtime.py)
+        self.play_target = None   # when play time ends for this server (it's stopped or players kicked)
+        self.play_warned = set()
+        self.play_counted = set()
+        self.kicked = {}          # player in lower case -> when they were last kicked
 
 
 class Scheduler:
@@ -764,10 +784,14 @@ class Scheduler:
     templates() returns the shared template list; save() stores the config;
     restart(ctrl) is called when a restart's time is up."""
 
-    def __init__(self, templates, save, restart, notify=None):
-        """See the class text for the three callbacks. notify is optional and currently unused."""
+    def __init__(self, templates, save, restart, notify=None, play_start=None, play_stop=None):
+        """See the class text for the three callbacks. notify is optional and currently unused.
+        play_start(ctrl) starts a server when its play time begins, play_stop(ctrl, backup) stops
+        it when play time ends (mode "stop"; backup: back it up once stopped)."""
         self.templates, self.save, self.restart_cb = templates, save, restart
         self.notify = notify or (lambda ctrl, text: None)
+        self.play_start = play_start or (lambda ctrl: ctrl.start())
+        self.play_stop = play_stop or (lambda ctrl, backup: ctrl.stop())
         self.state = {}
 
     def _st(self, ctrl):
@@ -912,6 +936,11 @@ class Scheduler:
                 st.warned, st.counted = set(), set()
                 if st.target is None:
                     return
+                if self._restart_in_play_end(ctrl, st.target):
+                    ctrl.info(f"The scheduled restart {PT.say_when(st.target, now)} is skipped: play time "
+                              "ends then, and the server stops anyway.")
+                    st.last_fire, st.target, st.key = st.target, None, None
+                    return
                 left = st.target - now
                 # already inside the warning time (e.g. just switched on): mark what has passed
                 passed = [m for m in r.get("warn", []) if left <= m * 60]
@@ -942,6 +971,142 @@ class Scheduler:
                 self.restart_cb(ctrl)
             else:
                 ctrl.info("Scheduled restart time reached. Automatic restart is off, so the server keeps running.")
+
+    # ---- play time ---------------------------------------------------------------
+    def _restart_in_play_end(self, ctrl, when):
+        """True if a scheduled restart at `when` falls in the last minutes of play time (or after
+        it) on a server that play time stops: it would only be stopped again straight after."""
+        p = plan(ctrl.cfg)["playtime"]
+        st = self._st(ctrl)
+        if not p["enabled"] or p["mode"] != "stop" or st.play_target is None:
+            return False
+        return when >= st.play_target - (max(p.get("warn") or [0]) + 5) * 60
+
+    @staticmethod
+    def play_state(ctrl):
+        """What the scheduler remembers about a server's play time between app starts."""
+        return ctrl.cfg.setdefault("play_state", {})
+
+    def _play_reset(self, st):
+        """Forget a play time countdown."""
+        st.play_target = None
+        st.play_warned, st.play_counted = set(), set()
+
+    def started_by_hand(self, ctrl, now=None):
+        """A server is being started by hand (from the desktop app) outside play time: it runs
+        until the end of the next play time. Returns that time (None if there's none)."""
+        now = time.time() if now is None else now
+        p = plan(ctrl.cfg)["playtime"]
+        end = PT.next_end(p, now)
+        self.play_state(ctrl)["override"] = end
+        self.save()
+        return end
+
+    def play_closed(self, ctrl, now=None):
+        """True if a server's play time is on, it stops the server, and it's outside play time
+        now (so only the desktop app may start it)."""
+        p = plan(ctrl.cfg)["playtime"]
+        if not p["enabled"] or p["mode"] != "stop" or not p["slots"]:
+            return False
+        return not PT.state(p, time.time() if now is None else now)[0]
+
+    def play_left(self, ctrl, now=None):
+        """Seconds until play time ends, while players are being warned about it, else None."""
+        st = self._st(ctrl)
+        if st.play_target is None or ctrl.state != State.RUNNING:
+            return None
+        p = plan(ctrl.cfg)["playtime"]
+        left = st.play_target - (time.time() if now is None else now)
+        lead = max(max(p.get("warn") or [0]) * 60, 10 if p.get("countdown") else 0)
+        return max(0.0, left) if left <= lead else None
+
+    def play_info(self, ctrl, now=None):
+        """Play time as windows show it: {"on", "mode", "open", "start", "end", "left", "ends", "text"}."""
+        now = time.time() if now is None else now
+        p = plan(ctrl.cfg)["playtime"]
+        if not p["enabled"] or not p["slots"]:
+            return {"on": False, "text": PT.status_text(p, now)}
+        is_open, start, end = PT.state(p, now)
+        st = self._st(ctrl)
+        return {"on": True, "mode": p["mode"], "open": is_open, "start": start, "end": end,
+                "ends": st.play_target if ctrl.state == State.RUNNING else None,
+                "left": self.play_left(ctrl, now), "text": PT.status_text(p, now)}
+
+    def _tick_playtime(self, ctrl, now):
+        """Move a server's play time along: start it when play time begins (mode "stop"), warn
+        players before it ends and count down, then stop the server or kick the players."""
+        st = self._st(ctrl)
+        p = plan(ctrl.cfg)["playtime"]
+        if not p["enabled"] or not p["slots"]:
+            return self._play_reset(st)
+        is_open, start, end = PT.state(p, now)
+        ps = self.play_state(ctrl)
+        if p["mode"] == "stop" and is_open and ps.get("opened") != start:
+            # play time has begun: start the server, once (not again if it's stopped by hand)
+            ps["opened"] = start
+            ps.pop("override", None)
+            self.save()
+            if ctrl.proc is None and ctrl.state == State.STOPPED:
+                ctrl.info(f"Play time has started: starting the server. It stops {PT.say_when(end, now)}.")
+                self.play_start(ctrl)
+        if ctrl.state != State.RUNNING:
+            return self._play_reset(st)
+        if p["mode"] == "kick" and not is_open:
+            return self._kick_outsiders(ctrl, p, st, now)
+        # when play time ends for the players on now
+        if is_open:
+            target = end
+        elif (ps.get("override") or 0) > now:
+            target = ps["override"]        # started by hand outside play time
+        else:
+            # running outside play time without being started for it (play time was just turned
+            # on, or the app was closed when it ended): warn, then stop
+            target = st.play_target if st.play_target and st.play_target > now - 1 else \
+                now + max(p.get("warn") or [1]) * 60
+        if target != st.play_target:
+            st.play_target = target
+            # warnings whose time has already passed: one warning now instead
+            st.play_warned = {m for m in p.get("warn", []) if target - now < m * 60 - 2}
+            st.play_counted = set()
+            if st.play_warned and target - now > 10:
+                self.send(ctrl, self.template(p.get("warn_template")), target - now)
+        left = target - now
+        crossed = [m for m in p.get("warn", []) if left <= m * 60 and m not in st.play_warned]
+        if crossed:
+            st.play_warned.update(crossed)
+            if left > 10:
+                self.send(ctrl, self.template(p.get("warn_template")),
+                          min(crossed) * 60 if abs(left - min(crossed) * 60) < 3 else left)
+        if p.get("countdown") and 0 < left <= 10.2:
+            s = max(1, math.ceil(left - 0.2))
+            if s not in st.play_counted:
+                st.play_counted.update(range(s, 11))
+                self.send(ctrl, self.template(p.get("countdown_template")), s, quiet=s not in (10, 1))
+        if left > 0:
+            return
+        self._play_reset(st)
+        ps.pop("override", None)
+        self.save()
+        if p["mode"] == "stop":
+            ctrl.info("Play time is over: stopping the server.")
+            self.play_stop(ctrl, p.get("backup", True))
+        # mode "kick": the next tick is outside play time and kicks the players
+
+    def _kick_outsiders(self, ctrl, p, st, now):
+        """Outside play time (mode "kick"): kick everyone online who isn't always allowed."""
+        self._play_reset(st)
+        reason = None
+        for player in list(ctrl.players):
+            if PT.allowed(p, player):
+                continue
+            key = player.lower()
+            if now - st.kicked.get(key, -PT.KICK_AGAIN) < PT.KICK_AGAIN:
+                continue
+            st.kicked[key] = now
+            reason = reason or PT.kick_reason(p, now)
+            cmd = PT.kick_command(ctrl.cfg["type"], player, reason)
+            if cmd and ctrl.send(cmd, echo=False):
+                ctrl.log(f"[Play time] Kicked {player}: it's outside play time.", "sys")
 
     # ---- repeating messages ----------------------------------------------------
     def _tick_messages(self, ctrl, now):
@@ -1015,6 +1180,7 @@ class Scheduler:
         now = time.time()
         for ctrl in ctrls:
             try:
+                self._tick_playtime(ctrl, now)
                 self._tick_restart(ctrl, now)
                 self._tick_messages(ctrl, now)
             except Exception as e:   # a bad setting must never stop the app's timer

@@ -35,6 +35,7 @@ import completion
 import core
 import kits as K
 import packs
+import playtime as PT
 import schedule as S
 import users as U
 import version
@@ -55,6 +56,8 @@ PERMS = {
     "schedule": "Change repeating messages, join messages and restart schedules",
     "templates": "Change the message templates (shared by all servers)",
     "kits": "Make and change kits, choose who may claim them, and give them to players",
+    "playtime": "Change play times: when the server may run or players may be on it. Without "
+                "this, the server can't be started outside play time from the portal",
     "backup.create": "Make backups",
     "backup.restore": "Restore backups",
     "backup.delete": "Delete backups",
@@ -423,12 +426,19 @@ class Host:
             self.cfg.data["templates"] = S.default_templates()
             self.cfg.data["templates_added"] = ["welcome-player"]
             self.cfg.save()
-        elif "welcome-player" not in self.cfg.data.setdefault("templates_added", []):
+        else:
             # templates added in later versions: offer them once (deleting one keeps it gone)
-            self.cfg.data["templates"] += [t for t in S.default_templates() if t["id"] == "welcome-player"]
-            self.cfg.data["templates_added"].append("welcome-player")
-            self.cfg.save()
-        self.scheduler = S.Scheduler(lambda: self.cfg.data["templates"], self.save, self._scheduled_restart)
+            added = self.cfg.data.setdefault("templates_added", [])
+            new = [t for t in S.default_templates()
+                   if t["id"] in ("welcome-player", "playtime-warning", "playtime-countdown") and t["id"] not in added]
+            if new:
+                have = {t["id"] for t in self.cfg.data["templates"]}
+                self.cfg.data["templates"] += [t for t in new if t["id"] not in have]
+                added += [t["id"] for t in new]
+                self.cfg.save()
+        self.scheduler = S.Scheduler(lambda: self.cfg.data["templates"], self.save, self._scheduled_restart,
+                                     play_start=self._play_start, play_stop=self._play_stop)
+        self._play_backup = set()  # servers to back up once play time has stopped them
         self.kits = K.Kits(self.save)
         self._kits_reload = set()  # servers whose kits changed while they were starting
         self.ctrls = {}
@@ -515,10 +525,11 @@ class Host:
         return {"exists": p.exists(), "mtime": p.mtime, "values": p.values, "order": p.order, "desc": p.desc}
 
     def sched(self, c):
-        """A server's restart countdown, for the Schedule tab and the banner."""
+        """A server's restart countdown, for the Schedule tab and the banner, and its play time."""
         st = self.scheduler._st(c)
         return {"left": self.scheduler.countdown_left(c), "next": self.scheduler.next_restart(c),
-                "target": st.target, "manual": st.manual, "warned": bool(st.warned)}
+                "target": st.target, "manual": st.manual, "warned": bool(st.warned),
+                "play": self.scheduler.play_info(c)}
 
     def snapshot(self, c):
         """Everything a window needs to show a server, sent when it connects."""
@@ -545,6 +556,11 @@ class Host:
             c.send("reload")
         if what == "state" and c.state == State.RUNNING:
             self.kits.started(c)
+        if what == "state" and c.state == State.STOPPED and sid in self._play_backup:
+            self._play_backup.discard(sid)
+            GLib.idle_add(self._play_backed_up, c)
+        elif what == "state" and c.state in (State.STARTING, State.RESTARTING):
+            self._play_backup.discard(sid)
         ev = {"ev": "server", "id": sid, "what": what}
         if what == "log":
             ev["data"] = list(data)
@@ -599,6 +615,31 @@ class Host:
                 self.emit({"ev": "server", "id": sid, "what": "props", "props": self.props_snapshot(c),
                            "status": self.status(c)})
         return True
+
+    def _play_start(self, c):
+        """Play time has begun: start the server."""
+        c.start()
+
+    def _play_stop(self, c, backup):
+        """Play time is over: stop the server, then back it up if wanted (as for restarts)."""
+        b = S.plan(c.cfg)["backup"]
+        if backup and (b.get("world") or b.get("config")):
+            self._play_backup.add(c.cfg["id"])
+        c.stop()
+
+    def _play_backed_up(self, c):
+        """The server play time stopped is stopped now: make its backup."""
+        b = S.plan(c.cfg)["backup"]
+
+        def done(ok, res):
+            """The backup finished (or failed)."""
+            if not ok:
+                self.emit({"ev": "notice", "id": c.cfg["id"],
+                           "text": f"{c.cfg['name']}: the backup at the end of play time failed ({res})."})
+        if not c.run_busy("Backing up at the end of play time",
+                          lambda progress: S.make_backup(c, b.get("world"), b.get("config"), True, progress), done):
+            c.info("The backup at the end of play time couldn't be made: the server was busy.")
+        return False
 
     def _scheduled_restart(self, c):
         """A restart countdown has run out: stop, back up if wanted, start again."""
@@ -845,9 +886,25 @@ class Host:
         return True
 
     # ---- one server: power and console --------------------------------------------
+    def _may_start(self, c, ctx):
+        """Outside a server's play time (when play time stops it), only the desktop app may start
+        it, and it then runs until the end of the next play time."""
+        if c.proc is not None or not self.scheduler.play_closed(c):
+            return
+        if not ctx.session.can(LOCAL):
+            p = S.plan(c.cfg)["playtime"]
+            _open, start, _end = PT.state(p, time.time())
+            raise ActionError("It's outside play time, so the server can't be started now. "
+                              f"Play time starts {PT.say_when(start, time.time())}.")
+        end = self.scheduler.started_by_hand(c)
+        c.info(f"Started outside play time: the server stops {PT.say_when(end, time.time())}, "
+               "at the end of the next play time." if end else "Started outside play time.")
+
     @action("server.start", "power")
-    def _start(self, c, _p, _ctx):
-        """Start the server. Returns False if it can't (the reason is in its console)."""
+    def _start(self, c, _p, ctx):
+        """Start the server. Returns False if it can't (the reason is in its console). Outside
+        play time only the desktop app may start it."""
+        self._may_start(c, ctx)
         return c.start()
 
     @action("server.stop", "power")
@@ -857,8 +914,9 @@ class Host:
         return True
 
     @action("server.restart", "power")
-    def _restart(self, c, _p, _ctx):
-        """Stop and start the server again."""
+    def _restart(self, c, _p, ctx):
+        """Stop and start the server again (start it, if it's stopped)."""
+        self._may_start(c, ctx)
         c.restart()
         return True
 
@@ -1391,14 +1449,29 @@ class Host:
             c.restart(between=between)
 
     # ---- one server: schedules -----------------------------------------------------
-    @action("schedule.set", lambda p: "backup.settings" if p.get("part") == "backup" else "schedule")
+    @action("schedule.set", lambda p: {"backup": "backup.settings", "playtime": "playtime"}.get(p.get("part"), "schedule"))
     def _schedule_set(self, c, p, _ctx):
-        """Replace one part of the server's schedule: "messages", "join", "restart" or "backup"."""
-        part = _choice(p, "part", ("messages", "join", "restart", "backup"))
+        """Replace one part of the server's schedule: "messages", "join", "restart", "backup" or
+        "playtime" (which needs its own permission)."""
+        part = _choice(p, "part", ("messages", "join", "restart", "backup", "playtime"))
         v = p.get("value")
         plan = S.plan(c.cfg)
         tids = {t["id"] for t in self.cfg.data["templates"]}
-        if part == "messages":
+        if part == "playtime":
+            try:
+                new = PT.clean(v, plan["playtime"], tids)
+            except PT.PlayTimeError as e:
+                raise ActionError(str(e))
+            was_on = plan["playtime"]["enabled"]
+            plan["playtime"].clear()
+            plan["playtime"].update(new)
+            if new["enabled"] and not was_on and new["mode"] == "stop":
+                # turned on now: a play time going on now doesn't start a stopped server
+                is_open, start, _end = PT.state(new, time.time())
+                if is_open:
+                    c.cfg.setdefault("play_state", {})["opened"] = start
+            c.info("Play time " + ("on. " + PT.status_text(new, time.time()) if new["enabled"] else "is off."))
+        elif part == "messages":
             if not isinstance(v, list) or len(v) > 200:
                 raise ActionError("Messages must be a list.")
             old = {m.get("id"): m for m in plan["messages"]}

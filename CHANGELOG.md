@@ -5,6 +5,19 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.7.0 - 2026-12-14
+
+- New: **play time**, for example to limit children's playing time. In the new Play Time tab,
+  choose the days and hours a server may be played on (several per day if you like, and past
+  midnight). Outside play time, either the server is stopped, starting again by itself when
+  play time begins, or it keeps running and players are kicked, except the ones you always
+  allow. Before play time ends, players get warnings and a countdown, as for a restart.
+- Outside play time, the server can still be started from the app (it asks first), but not
+  from the web portal. Changing play times is a new permission for portal users.
+- When play time stops the server, it can be backed up, and a scheduled restart in the last
+  minutes of play time is skipped. The web portal has a Play Time page and shows the
+  countdown too.
+
 ## 1.6.0 - 2026-12-14
 
 - New: **kits for Bedrock servers** (1.21.90 and newer). Players type the command `/kit` and a

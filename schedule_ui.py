@@ -967,7 +967,9 @@ class ScheduleView(Gtk.Box):
         g = Adw.PreferencesGroup(title="Backup when restarting",
                                  description="Made by scheduled restarts and countdowns, after the server has "
                                              "stopped. The server starts again once the backup is saved and "
-                                             "checked (or right away if the backup fails, with a warning).")
+                                             "checked (or right away if the backup fails, with a warning). "
+                                             "Also made when play time ends, if that's turned on in the Play "
+                                             "Time tab.")
         world = Adw.SwitchRow(title="Back up the world", active=b["world"])
         conf = Adw.SwitchRow(title="Back up the server settings", active=b["config"],
                              subtitle="server.properties, operators, " +

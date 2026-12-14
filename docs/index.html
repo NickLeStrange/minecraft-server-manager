@@ -489,6 +489,38 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
     </section>
 
     <!-- ============================================================ -->
+    <section class="panel" id="playtime" data-title="⏳ Play time">
+      <h2><span class="emo">⏳</span> Play time</h2>
+      <p><b>Play time</b> sets the hours a server may be played on: for example so children can play after school and at weekends, but not late at night. It uses your computer's own clock.</p>
+
+      <h3>Setting play times</h3>
+      <ol class="quest" data-key="playtime">
+        <li><input type="checkbox" aria-label="done">Open the <b>Play Time</b> tab and click <b>Add</b> next to <b>Play times</b>.</li>
+        <li><input type="checkbox" aria-label="done">Choose the days (<b>School Days</b>, <b>Weekend</b> and <b>Every Day</b> pick them for you) and the hours, like <b>16:00</b> to <b>19:00</b>. Click <b>Add</b>. Add as many play times as you like: one for school days and another for the weekend, or a lunch slot and an evening slot.</li>
+        <li><input type="checkbox" aria-label="done">Choose what happens <b>Outside play time</b> (see below).</li>
+        <li><input type="checkbox" aria-label="done">Turn on <b>Only allow play at set times</b>. The <b>Now</b> line tells you whether it's play time, and when it starts or ends.</li>
+      </ol>
+      <p>A play time that ends earlier than it starts goes on past midnight (20:00 to 01:00 on Friday ends at 01:00 on Saturday). One ending at <b>00:00</b> ends at midnight. Play times that touch or overlap count as one, so nobody is stopped in between.</p>
+
+      <h3>Outside play time</h3>
+      <ul>
+        <li><b>Stop the server</b>: the server starts by itself when play time begins, and stops when it ends. Nobody can play outside play time. If you stop it by hand during play time, it isn't started again until the next play time.</li>
+        <li><b>Kick players</b>: the server keeps running, but when play time ends, players are kicked, and anyone who joins outside play time is kicked straight away and told when they can play again. Players you list under <b>Always allowed</b> (a parent who plays too, say) are never kicked.</li>
+      </ul>
+      <p>Either way, players get the same warnings as for a restart before play time ends: a message 15, 5 and 1 minutes before (you can change the minutes and the messages), and a countdown of the last 10 seconds. The app shows a banner with the time left.</p>
+
+      <h3>Starting the server outside play time</h3>
+      <p>With <b>Stop the server</b>, you can still start it from the app outside play time: it asks first, and then the server runs until the end of the next play time. In the <b>web portal</b> it can't be started outside play time, so a child with their own portal account can't get round it. Changing play times needs its own permission for portal users, <b>Change play times</b>, which you don't have to give.</p>
+
+      <h3>Backups and restarts</h3>
+      <ul>
+        <li>With <b>Stop the server</b>, <b>Back up when play time ends</b> makes a backup once the server has stopped, which makes it a good time for a daily backup. What's backed up is chosen in the <b>Schedule</b> tab, under <b>Backup when restarting</b>.</li>
+        <li>Scheduled restarts carry on during play time. A restart that falls while the server is stopped doesn't happen, and one in the last minutes of play time is skipped, because the server is about to stop anyway.</li>
+      </ul>
+      <div class="callout warn"><b class="t">Keep the app running</b>Like the other schedules, play time only works while the app is running. Switch on <b>☰ → Run in Background (System Tray)</b> so it keeps working when the window is closed.</div>
+      <div class="callout warn"><b class="t">Online mode off?</b>With <b>Kick players</b>, if <b>online-mode</b> is off in the Settings tab, players aren't checked with their accounts, so someone could join outside play time using an <b>Always allowed</b> player's name.</div>
+    </section>
+
     <section class="panel" id="kits" data-title="🎁 Kits">
       <h2><span class="emo">🎁</span> Kits</h2>
       <p>A <b>kit</b> is a set of items that players can ask for: a starter set of tools and food for new players, a daily reward, or gear for the friends who help you build. Players type the kit's name, and the items appear in their inventory.</p>
@@ -841,7 +873,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
     <!-- ============================================================ -->
     <section class="panel" id="web-portal" data-title="🌐 The web portal">
       <h2><span class="emo">🌐</span> The web portal</h2>
-      <p>The web portal lets you, and the people you choose, look after the servers from a web browser on a phone, tablet or another computer <b>in your home</b>. It does what the app does: start and stop servers, watch the console and send commands, change settings, add packs, make and restore backups, and set up messages and restarts. Each person only sees and does what you allow.</p>
+      <p>The web portal lets you, and the people you choose, look after the servers from a web browser on a phone, tablet or another computer <b>in your home</b>. It does what the app does: start and stop servers, watch the console and send commands, change settings, add packs, make and restore backups, set up messages and restarts, play times and kits. Each person only sees and does what you allow.</p>
 
       <h3>Turning it on</h3>
       <ol>

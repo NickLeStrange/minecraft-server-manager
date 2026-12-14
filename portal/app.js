@@ -458,7 +458,7 @@ function showHome() {
 // ---------------------------------------------------------------------------
 
 const TABS = [["console", "Console"], ["status", "Status"], ["settings", "Settings"], ["packs", "Packs"],
-              ["backups", "Backups"], ["schedule", "Schedule"], ["kits", "Kits"]];
+              ["backups", "Backups"], ["schedule", "Schedule"], ["playtime", "Play Time"], ["kits", "Kits"]];
 
 function srv() { return S.servers[view.sid]; }
 
@@ -488,7 +488,7 @@ function showServer() {
   updateBusy(id);
   updateCountdown();
   ({console: tabConsole, status: tabStatus, settings: tabSettings, packs: tabPacks, backups: tabBackups,
-    schedule: tabSchedule, kits: tabKits}[view.tab] || tabConsole)(body);
+    schedule: tabSchedule, playtime: tabPlayTime, kits: tabKits}[view.tab] || tabConsole)(body);
 }
 
 /** Something changed: redraw what shows it (keeping what's being typed). */
@@ -530,6 +530,15 @@ function updateCountdown() {
   if (sc.left !== null && sc.left !== undefined) {
     box.append(h("div", {class: "banner warn row"}, h("span", {class: "grow"}, `Restarting in ${fmtSpan(sc.left)}`),
       can("power", view.sid) ? h("button", {class: "btn small", onclick: () => act("schedule.cancel", {server: view.sid, tell: true}, "Restart called off.")}, "Call Off") : null));
+  }
+  const play = sc.play || {};
+  const ptStatus = $("#pt-status");
+  if (ptStatus && play.text && ptStatus.textContent !== play.text) {
+    ptStatus.textContent = play.text;
+    ptStatus.className = play.on ? "banner" : "hint";
+  }
+  if (play.left !== null && play.left !== undefined) {
+    box.append(h("div", {class: "banner warn"}, `Play time ends in ${fmtSpan(play.left)}, then ${play.mode === "stop" ? "the server stops" : "players are kicked"}. Players are being warned.`));
   }
 }
 
@@ -1097,6 +1106,63 @@ function tabSchedule(body) {
     can("templates") ? h("p", {}, h("a", {href: "#/templates"}, "Edit the message templates →")) : null);
 }
 
+// ---- play time ----------------------------------------------------------------
+
+const PT_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function tabPlayTime(body) {
+  const id = view.sid;
+  const s = srv();
+  const edit = can("playtime", id);
+  const p = JSON.parse(JSON.stringify((s.cfg.schedule || {}).playtime || {enabled: false, mode: "stop", slots: [], allowed: [], warn: [15, 5, 1], countdown: true, backup: true}));
+  const play = (s.sched || {}).play || {};
+  const form = h("div", {"data-form": "playtime", oninput: e => markDirty(e.target), onchange: e => markDirty(e.target)});
+  const save = async () => {
+    const r = await act("schedule.set", {server: id, part: "playtime", value: p}, "Saved.");
+    if (r !== undefined) { form.dataset.dirty = ""; refreshServer("cfg"); }
+  };
+  const slotRow = (sl, i) => h("div", {class: "row"},
+    PT_DAYS.map((d, n) => h("label", {class: "inline"}, h("input", {type: "checkbox", checked: sl.days.includes(n), disabled: !edit,
+      onchange: e => { sl.days = PT_DAYS.map((_x, k) => k).filter(k => k === n ? e.target.checked : sl.days.includes(k)); }}), d)),
+    "from", h("input", {type: "time", value: sl.from, disabled: !edit, "aria-label": "From", onchange: e => { sl.from = e.target.value; }}),
+    "to", h("input", {type: "time", value: sl.to, disabled: !edit, "aria-label": "To", onchange: e => { sl.to = e.target.value; }}),
+    h("span", {class: "spacer"}),
+    edit ? h("button", {class: "btn small danger", onclick: () => { p.slots.splice(i, 1); markDirty(form); draw(); }}, "Remove") : null);
+  const draw = () => {
+    const stop = p.mode === "stop";
+    form.replaceChildren(...[
+      h("label", {class: "inline"}, h("input", {type: "checkbox", checked: !!p.enabled, disabled: !edit, onchange: e => { p.enabled = e.target.checked; }}), "Only allow play at set times"),
+      h("div", {class: "row"}, "Outside play time:",
+        h("label", {class: "inline"}, h("input", {type: "radio", name: "pt-mode", checked: stop, disabled: !edit, onchange: () => { p.mode = "stop"; draw(); }}), "stop the server"),
+        h("label", {class: "inline"}, h("input", {type: "radio", name: "pt-mode", checked: !stop, disabled: !edit, onchange: () => { p.mode = "kick"; draw(); }}), "keep it running, but kick players")),
+      h("p", {class: "hint"}, stop
+        ? "The server starts when play time begins. Before it ends, players are warned and see a countdown, then the server stops. Outside play time it can only be started from the desktop app."
+        : "The server keeps running. Before play time ends, players are warned and see a countdown, then they're kicked. Anyone joining outside play time is kicked straight away, except the players always allowed."),
+      h("h3", {}, "Play times"),
+      p.slots.length ? h("div", {class: "list-edit"}, p.slots.map(slotRow)) : h("p", {class: "hint"}, "No play times yet: for example school days 16:00–19:00, and the weekend 09:00–20:00."),
+      edit ? h("button", {class: "btn small", onclick: () => { p.slots.push({days: [0, 1, 2, 3, 4], from: "16:00", to: "19:00"}); markDirty(form); draw(); }}, "＋ Add a Play Time") : null,
+      h("p", {class: "hint"}, "A play time that ends earlier than it starts goes on past midnight; one ending at 00:00 ends at midnight. The computer's own clock is used."),
+      stop ? null : [h("h3", {}, "Always allowed"),
+        h("div", {class: "row"}, h("input", {type: "text", class: "grow", value: (p.allowed || []).join(", "), placeholder: "names, separated by commas", "aria-label": "Always allowed players", disabled: !edit,
+          onchange: e => { p.allowed = e.target.value.split(",").map(x => x.trim()).filter(Boolean); }})),
+        h("p", {class: "hint"}, "These players can stay on and join outside play time, for example a parent who plays too.")],
+      h("h3", {}, "Before play time ends"),
+      h("div", {class: "row"}, "Warn players this many minutes before:", h("input", {type: "text", class: "grow", value: (p.warn || []).join(", "), disabled: !edit,
+        onchange: e => { p.warn = e.target.value.split(",").map(x => parseInt(x, 10)).filter(x => x > 0); }})),
+      h("div", {class: "row"}, "Warning message:", templateSelect(p.warn_template, v => { p.warn_template = v; markDirty(form); }, !edit, true)),
+      h("label", {class: "inline"}, h("input", {type: "checkbox", checked: p.countdown !== false, disabled: !edit, onchange: e => { p.countdown = e.target.checked; }}), "Count down the last 10 seconds"),
+      h("div", {class: "row"}, "Countdown message:", templateSelect(p.countdown_template, v => { p.countdown_template = v; markDirty(form); }, !edit, true)),
+      stop ? h("label", {class: "inline"}, h("input", {type: "checkbox", checked: p.backup !== false, disabled: !edit, onchange: e => { p.backup = e.target.checked; }}), "Back up when play time ends (what's backed up is set under Backups)") : null,
+      edit ? h("div", {class: "row"}, h("span", {class: "spacer"}), h("button", {class: "btn go", onclick: save}, "Save Play Time")) : null].flat().filter(Boolean));
+  };
+  draw();
+  body.replaceChildren(h("div", {}, ...[
+    h("p", {class: "hint"}, "Choose when this server may be played on, for example to limit children's playing time."),
+    h("div", {id: "pt-status", class: play.on ? "banner" : "hint"}, play.text || "Play time is off."),
+    edit ? null : h("p", {class: "hint"}, "You can see the play times, but not change them."),
+    form].filter(Boolean)));
+}
+
 // ---- kits -------------------------------------------------------------------
 
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -1336,7 +1402,7 @@ function showNew() {
 // Users (for those who may manage them)
 // ---------------------------------------------------------------------------
 
-const PERM_ORDER = ["power", "kill", "command", "update", "settings", "packs", "schedule", "templates", "kits",
+const PERM_ORDER = ["power", "kill", "command", "update", "settings", "packs", "schedule", "templates", "playtime", "kits",
                     "backup.create", "backup.restore", "backup.delete", "backup.settings", "create", "remove", "audit", "users"];
 
 async function showUsers() {

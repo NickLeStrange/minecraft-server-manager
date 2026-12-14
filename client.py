@@ -569,6 +569,15 @@ class RemoteScheduler:
         """When the next restart is, or None."""
         return c.sched.get("next")
 
+    def play(self, c):
+        """The server's play time: see Scheduler.play_info ({"on": False} when it's off)."""
+        return c.sched.get("play") or {"on": False}
+
+    def play_left(self, c):
+        """Seconds until play time ends, while players are being warned about it, else None."""
+        left = self.play(c).get("left")
+        return None if left is None else max(0.0, left - (time.time() - c._sched_at))
+
     def _st(self, c):
         """The countdown's target, whether it was started by hand and whether players were warned."""
         return _St(c.sched)

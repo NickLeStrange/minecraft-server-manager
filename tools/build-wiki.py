@@ -37,6 +37,7 @@ PAGES = {
     "running": "Running-Your-Server",
     "friends": "Letting-Friends-Join",
     "schedule": "Messages-Restarts-and-Backups",
+    "playtime": "Play-Time",
     "kits": "Kits",
     "settings": "Settings",
     "all-settings": "Every-Setting-Explained",
