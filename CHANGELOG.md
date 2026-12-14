@@ -5,6 +5,11 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.8.2 - 2026-12-14
+
+- Fixed: the Server resources panel grew and shrank as the network numbers changed. Received
+  and sent now have their own line under each network title, in places of fixed width.
+
 ## 1.8.1 - 2026-12-14
 
 - Fixed: after an update, the message that the background service still runs the older version

@@ -2130,13 +2130,15 @@ class ResourcePanel(Gtk.ScrolledWindow):
         sys_box.set_tooltip_text("All of this computer's memory. Green: this server. Grey: everything else "
                                  "(other programs and servers). Empty: free.")
 
-        self.net_val, self.net_sub, self.net_box = self._section(box, "Server network", "")
+        _v, self.net_sub, self.net_box = self._section(box, "Server network", "")
         self.net_graph = Graph(IN_COLOR, netinfo.fmt_rate)
         self.net_box.insert_child_after(self.net_graph, self.net_box.get_first_child())
+        self.net_val = RatesLabel(self.net_box, _v)
 
-        self.pc_val, self.pc_sub, pc_box = self._section(box, "Computer network", "")
+        _v, self.pc_sub, pc_box = self._section(box, "Computer network", "")
         self.pc_graph = Graph(IN_COLOR, netinfo.fmt_rate)
         pc_box.insert_child_after(self.pc_graph, pc_box.get_first_child())
+        self.pc_val = RatesLabel(pc_box, _v)
         pc_box.set_tooltip_text("Everything this computer receives and sends through its network "
                                 "connections (Wi-Fi, Ethernet): the servers, but also other programs.")
         legend = Gtk.Box(spacing=12)
@@ -2230,7 +2232,7 @@ class ResourcePanel(Gtk.ScrolledWindow):
             self.net_graph.set_data([(p[0], p[3]) for p in pts], _nice_ceiling(peak * 1.2, RATE_STEPS),
                                     more=[(OUT_COLOR, [(p[0], p[4]) for p in pts])])
             has = last and len(last) > 4 and last[3] is not None
-            self.net_val.set_text(rates_text(last[3], last[4]) if has else "—")
+            self.net_val.set_rates(*(last[3:5] if has else (None, None)))
             self.net_sub.set_text(
                 f"Since it started: {core.fmt_bytes(last[5])} received, {core.fmt_bytes(last[6])} sent"
                 if last and len(last) > 6 and last[5] is not None else "Players' connections to the server")
@@ -2239,7 +2241,7 @@ class ResourcePanel(Gtk.ScrolledWindow):
                 "(the last bytes of a very short connection, such as a server-list ping, may be missed).")
         else:
             self.net_graph.set_visible(False)
-            self.net_val.set_text("—")
+            self.net_val.set_rates(None, None)
             self.net_sub.set_text("Not available for Bedrock servers: their connections (UDP) aren't "
                                   "counted one by one. The computer's traffic is below.")
             self.net_box.set_tooltip_text(None)
@@ -2250,14 +2252,36 @@ class ResourcePanel(Gtk.ScrolledWindow):
         self.pc_graph.set_data([(p[0], p[1]) for p in net], _nice_ceiling(peak * 1.2, RATE_STEPS),
                                more=[(OUT_COLOR, [(p[0], p[2]) for p in net])])
         fresh = net and now - net[-1][0] < core.STATS_INTERVAL * 3
-        self.pc_val.set_text(rates_text(net[-1][1], net[-1][2]) if fresh else "—")
+        self.pc_val.set_rates(*(net[-1][1:3] if fresh else (None, None)))
         self.pc_sub.set_text(f"Since the computer started: {core.fmt_bytes(net[-1][3])} received, "
                              f"{core.fmt_bytes(net[-1][4])} sent" if fresh else "All of this computer's traffic")
 
 
-def rates_text(received, sent):
-    """Received and sent per second, short: "↓ 1.2 KB/s ↑ 300 B/s"."""
-    return f"↓ {netinfo.fmt_rate(received)}  ↑ {netinfo.fmt_rate(sent)}"
+class RatesLabel:
+    """Received and sent per second, on their own line under a section's title. Each sits in a
+    slot of fixed width, so changing numbers never make the panel wider or narrower."""
+
+    WIDTH = 12        # characters: "↓ 1023 KiB/s" is the longest
+
+    def __init__(self, section, title_value):
+        """section: the section's box (from ResourcePanel._section); title_value: its value
+        label beside the title, which isn't used (hidden)."""
+        title_value.set_visible(False)
+        row = Gtk.Box(homogeneous=True)
+        self.labels = []
+        for tip in ("Received per second", "Sent per second"):
+            lab = Gtk.Label(xalign=0, width_chars=self.WIDTH, max_width_chars=self.WIDTH,
+                            ellipsize=Pango.EllipsizeMode.END, tooltip_text=tip)
+            lab.add_css_class("title-4")
+            lab.add_css_class("numeric")
+            row.append(lab)
+            self.labels.append(lab)
+        section.insert_child_after(row, section.get_first_child())
+
+    def set_rates(self, received, sent):
+        """Show the rates (None: not known, shown as —)."""
+        for lab, arrow, v in zip(self.labels, "↓↑", (received, sent)):
+            lab.set_text(f"{arrow} {netinfo.fmt_rate(v)}")
 
 
 # --------------------------------------------------------------------------
