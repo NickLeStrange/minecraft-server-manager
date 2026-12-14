@@ -466,6 +466,11 @@ class RemoteController:
         "cfg" (data = the settings keys that changed, by someone else) and "completion"."""
         self._listeners.append(cb)
 
+    def disconnect(self, cb):
+        """Stop telling cb (see connect)."""
+        if cb in self._listeners:
+            self._listeners.remove(cb)
+
     def _emit(self, what, data=None):
         """Tell listeners."""
         for cb in list(self._listeners):

@@ -173,6 +173,11 @@ def bedrock_links():
     return out
 
 
+def version_key(v):
+    """A version as numbers, to compare: "1.21.90.3" -> (1, 21, 90, 3)."""
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
+
+
 def bedrock_version_from_url(url):
     """Read the version number from a Bedrock download link ("bedrock-server-1.21.0.3.zip")."""
     m = re.search(r"bedrock-server-([\d.]+)\.zip", url)
@@ -1179,25 +1184,69 @@ class ServerController:
             return os.path.join(self.directory, name)
         return os.path.join(self.directory, "worlds", name)
 
-    def update_software(self, progress, channel="release"):
+    def installed_version(self):
+        """The Minecraft version the server software is (for a Java folder that was added as it
+        was, read from its server.jar), or None if it can't be told."""
+        v = self.cfg.get("version")
+        if self.is_java and (not v or v == "existing"):
+            try:
+                with zipfile.ZipFile(os.path.join(self.directory, "server.jar")) as z:
+                    v = json.loads(z.read("version.json")).get("id")
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                v = None
+        return v if v and v != "existing" else None
+
+    def check_update(self):
+        """Is a newer official server out? Runs in a worker thread (it asks Mojang).
+
+        Returns {"current", "latest", "newer", "channel", "java_required", "java_found"}: the
+        version now and the newest one (Java: the newest release; Bedrock: the newest of the
+        server's channel, preview if it runs a preview), and for Java the Java the newest needs
+        and the newest Java found on the computer."""
+        cur = self.installed_version()
+        out = {"current": cur, "channel": "release", "java_required": None, "java_found": None}
+        if self.is_java:
+            latest, rel = java_releases()
+            ids = [v for v, _ in rel]
+            out["latest"] = latest
+            out["newer"] = cur != latest and (cur not in ids or ids.index(cur) > ids.index(latest))
+            try:
+                meta = fetch_json(dict(rel)[latest])
+                out["java_required"] = int(meta.get("javaVersion", {}).get("majorVersion") or 0) or None
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            if out["java_required"]:
+                out["java_found"] = find_java(out["java_required"], self.cfg.get("java_path") or None)[1]
+            return out
+        links = bedrock_links()
+        vers = {ch: bedrock_version_from_url(u) for ch, u in links.items()}
+        preview = self.cfg.get("channel") == "preview" or (
+            "preview" in vers and cur and version_key(cur) > version_key(vers.get("release", "0")))
+        out["channel"] = "preview" if preview and "preview" in vers else "release"
+        out["latest"] = vers[out["channel"]]
+        out["newer"] = not cur or version_key(out["latest"]) > version_key(cur)
+        return out
+
+    def update_software(self, progress, expect=None):
         """Download and install the newest official server software (runs in a worker thread).
 
         Java: the newest release from Mojang's version list. Bedrock: the newest version of the
-        given channel ("release" or "preview"). Worlds and settings are kept. Returns a message
-        for the user.
+        server's channel (see check_update). Worlds and settings are kept. expect: the version
+        the user agreed to; if a newer one came out since, nothing is installed. Returns a
+        message for the user.
         """
         cfg = self.cfg
+        info = self.check_update()
+        latest = info["latest"]
+        if expect and latest != expect:
+            raise RuntimeError(f"Version {latest} came out since the check. Check again to update to it.")
+        if not info["newer"]:
+            return f"Already on the newest version ({latest})."
         if self.is_java:
-            latest, rel = java_releases()
-            if latest == cfg.get("version"):
-                return f"Already on the latest release ({latest})."
-            url = dict(rel)[latest]
-            install_java(cfg, latest, url, progress, eula=False)
+            _latest, rel = java_releases()
+            install_java(cfg, latest, dict(rel)[latest], progress, eula=False)
             return f"Updated to Java Edition {latest}."
-        links = bedrock_links()
-        url = links.get(channel) or links["release"]
-        ver = bedrock_version_from_url(url)
-        if ver == cfg.get("version"):
-            return f"Already on the latest version ({ver})."
-        install_bedrock(cfg, url, progress, update=True)
-        return f"Updated to Bedrock {ver}."
+        install_bedrock(cfg, bedrock_links()[info["channel"]], progress, update=True)
+        if info["channel"] == "preview":
+            cfg["channel"] = "preview"
+        return f"Updated to Bedrock {latest}."

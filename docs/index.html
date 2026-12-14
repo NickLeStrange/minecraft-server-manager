@@ -593,7 +593,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
         <tr><td>Restart automatically after a crash</td><td>Turns the automatic restart on or off.</td></tr>
         <tr class="ed java"><td><span class="chip java">Java</span> Maximum / Starting memory</td><td>How much RAM the server may use. More memory helps with more players, but leave plenty for your computer.</td></tr>
         <tr class="ed java"><td><span class="chip java">Java</span> Java executable</td><td>Leave it empty. The app finds Java by itself.</td></tr>
-        <tr><td>Update server software</td><td>Downloads the newest official version. <b>Back up first!</b> (See <a href="#backups">Backups &amp; updates</a>.)</td></tr>
+        <tr><td>Update server software</td><td><b>Check for Updates…</b> sees if a newer official version is out and updates to it step by step, with a backup first. (See <a href="#backups">Backups &amp; updates</a>.)</td></tr>
         <tr><td>Back up world and settings</td><td>Saves a checked copy of your world and settings. See <a href="#backups">Backups &amp; updates</a>.</td></tr>
         <tr><td>Restore a backup</td><td>Puts one of the server's backups back. See <a href="#restore">Restoring a backup</a>.</td></tr>
       </table>
@@ -840,7 +840,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
         <p>Players must use the <b>same version</b> as the server. In the Minecraft Launcher they can make an <b>Installation</b> for that version.</p>
       </div>
       <div class="ed bedrock">
-        <p><span class="chip bedrock">Bedrock</span> The app always installs the <b>newest</b> Bedrock server (release or preview). Phones, consoles and Windows usually update the game automatically, and Bedrock players can only join a server of the <b>same version</b>. So when players see “Outdated server”, click <b>Update…</b> in Settings to catch up.</p>
+        <p><span class="chip bedrock">Bedrock</span> The app always installs the <b>newest</b> Bedrock server (release or preview). Phones, consoles and Windows usually update the game automatically, and Bedrock players can only join a server of the <b>same version</b>. So when players see “Outdated server”, click <b>Check for Updates…</b> in Settings to catch up.</p>
         <p>Packs list the oldest game version they need. A pack made for a newer version than the server is ignored until the server is updated.</p>
       </div>
     </section>
@@ -851,11 +851,20 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
       <ul>
         <li><b>Back up world and settings</b> (Settings tab, or <b>Back up now</b> on the Schedule tab) saves a checked <code>.tar.gz</code> copy of your world and server settings into the backup folder. Stop the server first, so the world is fully saved. The app can also back up by itself when it restarts the server: see <a href="#schedule">Messages, restarts &amp; backups</a>.</li>
         <li><b>Restoring a backup:</b> use <b>Restore a Backup</b> in the app, explained just below.</li>
-        <li><b>Update server software</b> downloads the newest version. Your world, settings and packs are kept, but you can't go back to the old version with that world, so <b>back up first</b>.</li>
         <li class="ed java"><span class="chip java">Java</span> Data packs are kept inside the world folder, so they're in your backups too.</li>
         <li><b>☰ → Open Server Folder</b> shows all the server's files.</li>
         <li><b>☰ → Remove Server from List</b> only removes it from the app. Its files and worlds stay on your computer.</li>
       </ul>
+      <h3>Updating a server to the newest version</h3>
+      <p>Updating is up to you: the app never updates a server by itself. In the <b>Settings</b> tab, click <b>Check for Updates…</b> next to <b>Update server software</b> (in the web portal: <b>Settings → Server software</b>). The app then goes one step at a time, and nothing changes until you click to go on:</p>
+      <ol class="quest" data-key="update">
+        <li><input type="checkbox" aria-label="done"><b>Is there a newer version?</b> The app asks Mojang. If your server is up to date, it says so, and that's it.</li>
+        <li><input type="checkbox" aria-label="done"><b>What may stop working.</b> Read the list: the world can't go back to an older version afterwards, and the packs you use (data packs and resource packs, or Bedrock add-ons) may not work with the new version. <span class="chip java">Java</span> It also says if the new version needs a newer Java.</li>
+        <li><input type="checkbox" aria-label="done"><b>Back up first?</b> Click <b>Back Up</b> (recommended). If the server is running, it's stopped first, so the world is fully saved. When the backup is saved and checked, click <b>Update to …</b> to go on. You can also skip the backup, but then you can't go back.</li>
+        <li><input type="checkbox" aria-label="done"><b>The update.</b> The new official server is downloaded and installed. The world, the settings, the allowlist and the packs stay where they are. Your <a href="#kits">kits</a> are written again for the new version by themselves. Packs made for an older version are listed: they're turned off when the server starts (turn them on again in the Packs tab to try them anyway, or look for a newer version of them).</li>
+        <li><input type="checkbox" aria-label="done"><b>Start and check.</b> Click <b>Start and Check</b>. The app starts the server and shows its console while it starts. The first start after an update can take a few minutes, because the server brings the world up to date. Then it lists the <b>errors and warnings</b> the server printed while starting. Many warnings are harmless, but read them: they tell you if something, often a pack, didn't load. If the server didn't start, open the console to see why, or <a href="#restore">restore the backup</a>.</li>
+      </ol>
+      <div class="callout warn"><b class="t">Players need the same version</b><span class="chip bedrock">Bedrock</span> Players can only join a server of the same version as their game, so update when their games have updated. <span class="chip java">Java</span> Players need to choose the new version in their launcher (it's usually the newest one already).</div>
     </section>
 
     <!-- ============================================================ -->

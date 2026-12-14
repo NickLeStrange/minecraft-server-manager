@@ -192,6 +192,7 @@ async function checkSignedIn() {
 }
 
 const MAX_LOG = 2000;
+let serverWatch = null;     // fn(event) for an open dialog following a server (the update dialog)
 
 function onEvent(ev) {
   switch (ev.ev) {
@@ -226,6 +227,7 @@ function onEvent(ev) {
     case "server": {
       const s = S.servers[ev.id];
       if (!s) return;
+      if (serverWatch) serverWatch(ev);
       if (ev.status) s.status = ev.status;
       if (ev.props) s.props = ev.props;
       if (ev.what === "log") {
@@ -779,6 +781,139 @@ function tabStatus(body) {
   }
 }
 
+// ---- updating a server ------------------------------------------------------------
+
+/** Update a server step by step, like the app: what's new and what may stop working, a backup
+ *  (suggested), the update, and a start to check that it works. Nothing changes until the user
+ *  goes on. */
+function updateWizard(id) {
+  const s = S.servers[id];
+  const java = s.cfg.type === "java";
+  const body = h("div", {});
+  const buttons = h("div", {class: "row end"});
+  const d = dialogBox(h("h2", {}, `Update ${s.cfg.name}`), body, buttons);
+  let info = null, bar = null, live = null, onStopped = null;
+  serverWatch = ev => {
+    if (ev.id !== id) return;
+    if (ev.what === "progress" && bar) {
+      const [done, total, text] = ev.data;
+      if (total) bar.value = done / total; else bar.removeAttribute("value");
+      bar.title = text; bar.textContent = text;
+    } else if (ev.what === "log" && live) {
+      live.textContent = ev.data[0].slice(0, 300);
+    } else if (ev.what === "state" && onStopped && ev.status && ev.status.state === "Stopped" && !ev.status.running) {
+      const f = onStopped; onStopped = null; f();
+    }
+  };
+  d.addEventListener("close", () => { serverWatch = null; });
+  const close = () => d.close();
+  const btn = (label, fn, cls) => h("button", {class: "btn " + (cls || ""), onclick: fn}, label);
+  const page = (title, text, ...rest) => {
+    bar = live = null;
+    body.replaceChildren(h("h3", {}, title), ...[].concat(text || []).map(t => h("p", {}, t)), ...rest.flat().filter(Boolean));
+    buttons.replaceChildren();
+  };
+  const busy = (title, text, progress) => {
+    page(title, text);
+    if (progress) { bar = h("progress", {class: "wide"}); body.append(bar); }
+    else body.append(h("p", {class: "hint"}, "Working…"));
+    buttons.append(btn("Close", close));
+  };
+  const failed = (title, e, retry) => { page(title, e.message || String(e)); buttons.append(btn("Close", close), btn("Try Again", retry, "go")); };
+  const item = (kind, title, text) => h("li", {class: "upd " + kind}, h("b", {}, title), text ? h("div", {class: "small"}, text) : null);
+  const stopThen = f => {
+    if (S.servers[id].status.state === "Stopped") return f();
+    onStopped = f;
+    busy("Stopping the server…", "It saves the world and stops. This takes a moment.");
+    call("server.stop", {server: id}).catch(e => failed("The server didn't stop", e, () => stopThen(f)));
+  };
+
+  async function check() {
+    busy("Checking for a newer version…", "Asking Mojang for the newest official server.");
+    try { info = await call("server.update_check", {server: id}); } catch (e) { return failed("Couldn't check for a newer version", e, check); }
+    if (!info.newer) {
+      page("This server is up to date", `It runs version ${info.current}, the newest${info.channel === "preview" ? " preview" : ""} version.`);
+      return buttons.append(btn("Close", close, "go"));
+    }
+    const cur = info.current || "an unknown version";
+    const list = [item("warn", "A world can't go back to an older version", `Once ${info.latest} has opened the world, ${cur} can't open it any more. A backup (next step) lets you go back.`),
+      item("warn", `${java ? "Data packs and resource packs" : "Add-ons (behavior and resource packs)"} may stop working`,
+        (info.packs.length ? `In use: ${info.packs.join(", ")}. ` : "None are in use now. ") + "Packs made for an older version can stop working or keep the server from starting. After updating, those made for another version are turned off (you can turn them on again in Packs), and a newer version of them may be out.")];
+    if (info.kits) list.push(item("ok", `Kits are updated for you (${info.kits})`, "They're written again for the new version, in the background."));
+    if (java && info.java_required && (!info.java_found || info.java_found < info.java_required))
+      list.push(item("warn", `Version ${info.latest} needs Java ${info.java_required}`, (info.java_found ? `The server's computer has Java ${info.java_found}. ` : "") + "It has to be installed in the desktop app before the server can start."));
+    if (S.servers[id].status.state !== "Stopped")
+      list.push(item("info", "The server will be stopped", `It has to stop to update${info.players ? ` (${info.players} online)` : ""}; you start it again at the end.`));
+    if (info.channel === "preview") list.push(item("info", "A preview version", "This server runs Bedrock previews, so it's updated to the newest preview."));
+    page(`Version ${info.latest} is out`, `This server runs ${cur}. Updating replaces the server software with the official ${java ? "Java Edition" : "Bedrock"} ${info.latest}. The world and the settings stay where they are. Nothing changes until you go on.`,
+      h("h4", {}, "Before you update"), h("ul", {class: "upd"}, list));
+    buttons.append(btn("Cancel", close), btn("Continue", offerBackup, "go"));
+  }
+
+  function offerBackup() {
+    const mayBackUp = can("backup.create", id);
+    page("Back up first?", mayBackUp
+      ? [`Recommended. A backup of the world and settings lets you go back to ${info.current || "this version"} if the update doesn't go well.`,
+         S.servers[id].status.state !== "Stopped" ? "The server is stopped first, so the world is fully saved." : null].filter(Boolean)
+      : "You can't make backups (ask the server's owner for that permission). Without one, the update can't be undone.");
+    buttons.append(btn("Cancel", close), btn("Skip the Backup", () => stopThen(ready), mayBackUp ? "" : "go"));
+    if (mayBackUp) buttons.append(btn("Back Up", () => stopThen(backup), "go"));
+  }
+
+  async function backup() {
+    busy("Backing up…", "Saving and checking a copy of the world and settings.", true);
+    let res;
+    try { res = await call("backups.create", {server: id, world: true, config: true}); } catch (e) {
+      page("The backup failed", [e.message || String(e), "You can try again, or update without a backup."]);
+      return buttons.append(btn("Cancel", close), btn("Update Without a Backup", ready), btn("Try Again", backup, "go"));
+    }
+    page("Backup saved and checked", String(res || ""));
+    buttons.append(btn("Cancel", close), btn(`Update to ${info.latest}`, update, "go"));
+  }
+
+  function ready() {
+    page(`Update to ${info.latest}?`, "The new server software is downloaded and installed. The world and settings stay.");
+    buttons.append(btn("Cancel", close), btn(`Update to ${info.latest}`, update, "go"));
+  }
+
+  async function update() {
+    if (S.servers[id].status.state !== "Stopped") return stopThen(update);
+    busy(`Updating to ${info.latest}…`, "Downloading the official server.", true);
+    let res;
+    try { res = await call("server.update", {server: id, version: info.latest}); } catch (e) { return failed("The update failed", (e.message || String(e)) + " The server wasn't changed.", update); }
+    const list = [item("ok", "The world and settings are kept")];
+    if (res.kits) list.push(item("ok", `Kits updated for the new version (${res.kits})`));
+    for (const [name, why] of res.packs_off || []) list.push(item("warn", `${name} was made for another version`, `${why} It's turned off when the server starts. Turn it on again in Packs to try it anyway, or look for a newer version of it.`));
+    if (java && res.java_required && info.java_required === res.java_required && (!info.java_found || info.java_found < res.java_required))
+      list.push(item("warn", `Java ${res.java_required} is needed`, "Install it in the desktop app before starting the server."));
+    page(`Updated to ${res.version || info.latest}`, "Next, start the server and check that it works. The first start after an update can take a few minutes: the server brings the world up to date.", h("ul", {class: "upd"}, list));
+    buttons.append(btn(can("power", id) ? "Not Now" : "Close", close));
+    if (can("power", id)) buttons.append(btn("Start and Check", startCheck, "go"));
+  }
+
+  async function startCheck() {
+    busy("Starting the server…", "The newest line of its console:");
+    body.querySelector(".hint").remove();
+    live = h("pre", {class: "live"}, "…");
+    body.append(live);
+    let res;
+    try { res = await call("server.check_start", {server: id}); } catch (e) { return failed("The server couldn't start", e, startCheck); }
+    const lines = res.lines || [];
+    const errors = lines.filter(l => l[1] === "error").length, warns = lines.length - errors;
+    const text = res.ok
+      ? (lines.length ? `It printed ${errors} error${errors !== 1 ? "s" : ""} and ${warns} warning${warns !== 1 ? "s" : ""} while starting. Many are harmless, but have a look: they say if something (often a pack) didn't load.` : "It printed no warnings or errors.")
+      : (res.reason || "See its console.");
+    const kits = res.kits && "kits_ready" in res ? h("ul", {class: "upd"}, item(res.kits_ready ? "ok" : "warn", res.kits_ready ? "Kits are ready" : "Kits aren't working yet", res.kits_ready ? null : "The console says why.")) : null;
+    page(res.ok ? `The server started in ${res.seconds} s` : "The server didn't start", text, kits,
+      lines.length ? [h("h4", {}, "Errors and warnings while starting"), h("ul", {class: "upd lines"}, lines.slice(-100).map(([t, tag]) => h("li", {class: "upd " + (tag === "error" ? "bad" : "warn")}, h("code", {}, t))))] : null);
+    buttons.append(btn("Open the Console", () => { close(); location.hash = `#/s/${id}/console`; }));
+    if (res.ok) buttons.append(btn("Stop the Server", () => { act("server.stop", {server: id}, "Stopping."); close(); }), btn("Done", close, "go"));
+    else buttons.append(btn("Close", close, "go"));
+  }
+
+  check();
+}
+
 // ---- settings ------------------------------------------------------------------
 
 function tabSettings(body) {
@@ -864,10 +999,8 @@ function softwareBox(id) {
     }).catch(() => {});
   }
   if (can("update", id)) {
-    box.append(h("button", {class: "btn", disabled: s.status.state !== "Stopped", onclick: async () => {
-      if (!(await confirmBox("Update the server software?", "The newest official version is downloaded. Worlds and settings are kept. Make a backup first if you're unsure.", "Update"))) return;
-      act("server.update", {server: id}, null).then(r => r !== undefined && toast(String(r)));
-    }}, "Update to the Newest Version"), s.status.state !== "Stopped" ? h("p", {class: "hint"}, "Stop the server to update it.") : null);
+    box.append(h("p", {class: "hint"}, "See if a newer official version is out, and update to it step by step: a backup first, and a start to check it works. The world stays."),
+      h("button", {class: "btn", onclick: () => updateWizard(id)}, "Check for Updates…"));
   }
   if (can("remove", id)) {
     box.append(h("h3", {}, "Remove"), h("p", {class: "hint"}, "Takes the server off the list. Its files are kept on the computer."),
@@ -1610,7 +1743,7 @@ const ACTION_TEXT = {
   "server.create": "Set up a server", "server.remove": "Removed a server", "templates.set": "Changed the message templates",
   "server.start": "Started", "server.stop": "Stopped", "server.restart": "Restarted", "server.kill": "Force killed",
   "server.send": "Sent a command", "server.cfg.set": "Changed a setting", "server.props.save": "Changed server.properties",
-  "server.update": "Updated the server software", "packs.import": "Added packs", "packs.datapack.set": "Turned a data pack on or off",
+  "server.update": "Updated the server software", "server.update_check": "Checked for a server update", "server.check_start": "Started the server to check it after an update", "packs.import": "Added packs", "packs.datapack.set": "Turned a data pack on or off",
   "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack", "packs.rp.remove": "Removed a resource pack", "packs.remove_many": "Removed several packs",
   "packs.bedrock.set": "Turned an add-on on or off", "packs.bedrock.remove": "Removed an add-on",
   "backups.create": "Made a backup", "backups.delete": "Deleted a backup", "backups.restore": "Restored a backup",

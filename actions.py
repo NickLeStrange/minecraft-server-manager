@@ -76,6 +76,8 @@ USERS_VIEW = "users.view"
 # Not written to the activity log: they only look things up
 NO_AUDIT = {"versions.java", "versions.bedrock", "backups.inspect", "server.note"}
 PUBLIC_IP_KEEP = 600      # seconds the public address is remembered
+CHECK_START_LIMIT = 600   # seconds a check start (after an update) may take
+CHECK_START_LINES = 300   # warnings and errors it keeps
 QUIET_PERMS = {"view", USERS_VIEW, "audit"}
 # Things only the desktop app's owner may do: they reach outside the servers' own folders (any
 # folder on the computer, a Java program of their choice, writing to the console as the app).
@@ -459,6 +461,7 @@ class Host:
         self._srv_base = {}                # server id -> (process id, received, sent) when it started
         self.net = collections.deque(maxlen=core.STATS_SECONDS // core.STATS_INTERVAL + 5)
         self._public = None                # (time.monotonic(), public address)
+        self._checks = {}                  # server id -> a check start running (see _check_start)
         portal = os.path.join(core.CONFIG_DIR, "portal")
         self.users = U.UserStore(portal) if SYSTEM else None
         self.audit = U.AuditLog(portal) if SYSTEM else None
@@ -565,6 +568,8 @@ class Host:
             c.send("reload")
         if what == "state" and c.state == State.RUNNING:
             self.kits.started(c)
+        if sid in self._checks:
+            self._check_watch(c, what, data)
         if what == "state" and c.state == State.STOPPED and sid in self._play_backup:
             self._play_backup.discard(sid)
             GLib.idle_add(self._play_backed_up, c)
@@ -913,6 +918,8 @@ class Host:
             job = lambda progress: core.install_java(cfg, vid, url, progress, eula=True)  # noqa: E731
         else:
             ch = _choice(p, "channel", ("release", "preview"))
+            if ch == "preview":
+                cfg["channel"] = "preview"      # its updates stay on the preview versions
             url = self._bedrock_links.get(ch)
             if not url:
                 raise ActionError("Unknown version. Load the version list again.")
@@ -1068,14 +1075,119 @@ class Host:
             c.restart()
         return props_for(ctx.session, snap)
 
+    @action("server.update_check", "update", job=True)
+    def _update_check(self, c, _p, ctx):
+        """Is a newer official server out? With what might not work after updating: the packs
+        in use and the kits (see core.check_update for the rest)."""
+        def then(info):
+            """Add what's in use (on the main loop, which owns the settings)."""
+            return dict(info, packs=self._packs_in_use(c), kits=len(c.cfg.get("kits") or []),
+                        state=c.state, players=len(c.players))
+        self._job(ctx, lambda _p: c.check_update(), then)
+
+    def _packs_in_use(self, c, warnings=False):
+        """The packs the server uses: [name], or with warnings=True [[name, why it may not work
+        on this version]] for those made for another version."""
+        out = []
+        try:
+            if c.is_java:
+                for d in c.packs.list_datapacks():
+                    if d["enabled"] and not d["managed"]:
+                        out.append([d["name"], d["warning"]])
+                rp = c.cfg.get("rp_active")
+                if rp:
+                    path = os.path.join(c.directory, "resourcepacks", rp)
+                    out.append([rp, c.packs.rp_warning(path) if os.path.exists(path) else None])
+            else:
+                for rec in c.cfg.get("bedrock_packs", []):
+                    if rec.get("enabled", True):
+                        out.append([rec["name"], c.packs.bedrock_rec_warning(rec)])
+        except (OSError, ValueError, packs.PackError):
+            pass
+        return [x for x in out if x[1]] if warnings else [x[0] for x in out]
+
     @action("server.update", "update", job=True)
-    def _update(self, c, _p, ctx):
-        """Download and install the newest official server software (the server must be stopped)."""
+    def _update(self, c, p, ctx):
+        """Download and install the newest official server software (the server must be stopped).
+        version: the version the user agreed to (nothing is installed if a newer one came out).
+        Worlds and settings stay. Afterwards the kits are written for the new version, and the
+        answer says which packs were made for another version (they're turned off at the next
+        start, unless the user turns them on again)."""
         if c.state != State.STOPPED:
             raise ActionError("Stop the server before updating it.")
-        if not c.run_busy("Updating server", c.update_software,
-                          lambda ok, res: ctx.done(str(res)) if ok else ctx.fail(res)):
+        expect = p.get("version")
+        if expect is not None and not (isinstance(expect, str) and 0 < len(expect) <= 40):
+            raise ActionError("Bad version.")
+        before = c.installed_version()
+
+        def done(ok, res):
+            """Back on the main loop: bring the kits and packs up to date, and answer."""
+            if not ok:
+                return ctx.fail(res)
+            updated = c.installed_version() != before
+            if updated:
+                # packs turned on anyway were turned on for the old version: check them again
+                c.cfg.pop("packs_forced", None)
+                try:
+                    c.write_kits()
+                except (OSError, ValueError, K.KitError) as e:
+                    c.info(f"Kits could not be written for the new version: {e}")
+                c._save_cfg()
+                self._sync_soon()
+            ctx.done({"message": str(res), "updated": updated, "version": c.installed_version(),
+                      "packs_off": self._packs_in_use(c, warnings=True) if updated else [],
+                      "kits": len(c.cfg.get("kits") or []),
+                      "java_required": c.required_java() if c.is_java else None})
+        if not c.run_busy("Updating server", lambda progress: c.update_software(progress, expect), done):
             raise ActionError("The server is busy.")
+
+    @action("server.check_start", "power", job=True)
+    def _check_start(self, c, _p, ctx):
+        """Start the server and watch it start (after an update): the answer, once it's running
+        or has stopped, has the warnings and errors it printed meanwhile, so they can be
+        checked. It stays running."""
+        if c.proc is not None or c.state != State.STOPPED:
+            raise ActionError("The server isn't stopped.")
+        self._may_start(c, ctx)
+        sid = c.cfg["id"]
+        rec = {"ctx": ctx, "t": time.monotonic(), "lines": [], "log": len(c.log_lines)}
+        self._checks[sid] = rec
+        if not c.start():
+            self._checks.pop(sid, None)
+            reason = next((t for t, _tag in reversed(c.log_lines) if "Cannot start" in t or "Failed to start" in t),
+                          "The server couldn't start: see its console.")
+            return ctx.done({"ok": False, "seconds": 0, "reason": reason, "lines": []})
+        GLib.timeout_add_seconds(CHECK_START_LIMIT, lambda: self._check_done(c, None) and False)
+
+    def _check_watch(self, c, what, data):
+        """A check start is running: note its warnings and errors, and finish once the server is
+        running (ok) or has stopped (it couldn't start)."""
+        rec = self._checks.get(c.cfg["id"])
+        if not rec:
+            return
+        if what == "log" and data[1] in ("warn", "error") and len(rec["lines"]) < CHECK_START_LINES:
+            rec["lines"].append(list(data))
+        elif what == "state" and c.state == State.RUNNING:
+            self._check_done(c, True)
+        elif what == "state" and c.state in (State.STOPPED, State.RESTARTING) and c.proc is None:
+            self._check_done(c, False)
+
+    def _check_done(self, c, ok):
+        """Answer the check start (ok None: it took too long)."""
+        rec = self._checks.pop(c.cfg["id"], None)
+        if not rec:
+            return
+        out = {"ok": bool(ok), "seconds": round(time.monotonic() - rec["t"]), "lines": rec["lines"],
+               "kits": len(c.cfg.get("kits") or [])}
+        if not c.is_java and out["kits"]:
+            out["kits_ready"] = self.kits.ready(c)
+        if ok is None:
+            out["reason"] = (f"The server hadn't finished starting after {CHECK_START_LIMIT // 60} minutes. "
+                             "It's still starting: watch its console.")
+        elif not ok:
+            out["reason"] = "The server stopped while starting. The lines below, and its console, say why."
+        rec["ctx"].done(out)
+        return True
 
     @action("server.world_size", "view", job=True)
     def _world_size(self, c, _p, ctx):

@@ -5,6 +5,20 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.9.0 - 2026-12-14
+
+- New: **updating a server, step by step**, in the app (Settings → Check for Updates…) and in
+  the web portal (Settings → Server software). It's always your choice: the app checks whether
+  a newer official version is out and says what may stop working (the world can't go back to
+  the older version, and the data packs, resource packs or add-ons in use may not work with
+  it). It then suggests a backup, and once the backup is saved and checked, you click to go on.
+- The world, settings, allowlist and packs stay where they are. Kits are written again for the
+  new version by themselves, and packs made for an older version are listed (they're turned
+  off when the server starts, and you can turn them on again).
+- After updating, **Start and Check** starts the server and lists the errors and warnings it
+  printed while starting, so you can see whether everything loaded.
+- Bedrock servers set up with a preview version are updated to the newest preview.
+
 ## 1.8.2 - 2026-12-14
 
 - Fixed: the Server resources panel grew and shrank as the network numbers changed. Received

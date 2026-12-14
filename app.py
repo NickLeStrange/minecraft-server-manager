@@ -62,6 +62,7 @@ import restore_ui  # noqa: E402
 import schedule  # noqa: E402
 import schedule_ui  # noqa: E402
 import tray  # noqa: E402
+import update_ui  # noqa: E402
 import netinfo  # noqa: E402
 import version  # noqa: E402
 from core import State, ui  # noqa: E402
@@ -1261,8 +1262,9 @@ class SettingsView(Gtk.Box):
             g.add(jp)
 
         up = Adw.ActionRow(title="Update server software",
-                           subtitle="Download the newest official release. Back up your world first.")
-        ub = Gtk.Button(label="Update…", valign=Gtk.Align.CENTER)
+                           subtitle="See if a newer official version is out, and update to it step by step: "
+                                    "a backup first, and a start to check it works. The world stays.")
+        ub = Gtk.Button(label="Check for Updates…", valign=Gtk.Align.CENTER)
         ub.connect("clicked", lambda *_: self.win.update_server())
         up.add_suffix(ub)
         g.add(up)
@@ -3198,19 +3200,10 @@ class MainWindow(Adw.ApplicationWindow):
         core.run_async(job, done, fail)
 
     def update_server(self):
-        """Download the newest official server over the stopped one, after asking."""
-        c = self.ctrl
-        if not c:
-            return
-        if c.state != State.STOPPED:
-            return self.toast("Stop the server before updating it.")
-        body = ("The newest official server will be downloaded and installed. "
-                "Worlds and settings are kept, but a new version can't be undone for an existing world"
-                " — make a backup first.")
-        self.stack.set_visible_child_name("console")
-        confirm(self, "Update server software?", body, "Update",
-                lambda: c.call("server.update",
-                               on_done=lambda ok, r: self.toast(str(r) if ok else f"Update failed: {r}")))
+        """Open the "Update" dialog for the selected server (it checks for a newer version first,
+        and nothing changes until the user goes on)."""
+        if self.ctrl:
+            update_ui.UpdateDialog(self, self.ctrl).present(self)
 
     def backup_world(self):
         """Back up the stopped server's world and settings now (Settings tab button)."""
