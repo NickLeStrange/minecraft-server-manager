@@ -21,6 +21,8 @@ The other modules:
   schedule.py     timed messages, join messages, scheduled restarts; making, checking and
                   restoring backups (no widgets)
   schedule_ui.py  the Schedule tab and its dialogs
+  kits.py         kits players claim with !kit: checks, item syntax per version, the data pack
+  kits_ui.py      the Kits tab and its dialogs
   restore_ui.py   the "Restore a Backup" dialog
   tray.py         the system tray icon (StatusNotifierItem over D-Bus)
 
@@ -49,6 +51,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa
 import client  # noqa: E402
 import completion  # noqa: E402
 import core  # noqa: E402
+import kits_ui  # noqa: E402
 import packs  # noqa: E402
 import remote_ui  # noqa: E402
 import restore_ui  # noqa: E402
@@ -2319,6 +2322,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(self.packs_view, "packs", "Packs", "package-x-generic-symbolic")
         self.schedule_view = schedule_ui.ScheduleView(self)
         self.stack.add_titled_with_icon(self.schedule_view, "schedule", "Schedule", "alarm-symbolic")
+        self.kits_view = kits_ui.KitsView(self)
+        self.stack.add_titled_with_icon(self.kits_view, "kits", "Kits", "view-grid-symbolic")
         self.settings = SettingsView(self)
         self.stack.add_titled_with_icon(self.settings, "settings", "Settings", "emblem-system-symbolic")
         self.stack.connect("notify::visible-child-name", self._on_tab)
@@ -2507,6 +2512,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.settings.load(None)
             self.packs_view.load(None)
             self.schedule_view.load(None)
+            self.kits_view.load(None)
             self.refresh_java_banner()
             return
         self.server_dd.set_visible(True)
@@ -2531,6 +2537,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.settings.load(self.ctrl, force=True)
         self.packs_view.load(self.ctrl, force=True)
         self.schedule_view.load(self.ctrl)
+        self.kits_view.load(self.ctrl)
         self._sched_seen[sid] = self._sched_fingerprint(self.ctrl)
         self.refresh_status()
         self.refresh_players()
@@ -2629,6 +2636,8 @@ class MainWindow(Adw.ApplicationWindow):
         sid = ctrl.cfg["id"]
         if what in ("info", "completion"):
             self.cmd_provider.forget(sid)    # a new version, or the server's own list is ready
+            if ctrl is self.ctrl:
+                GLib.idle_add(self.kits_view.lists_changed)
         if what == "cfg" and "name" in data:
             keep = self.ctrl.id if self.ctrl else None
             self._reload_server_list(select=keep)
@@ -2650,6 +2659,8 @@ class MainWindow(Adw.ApplicationWindow):
             return
         if ctrl is not self.ctrl:
             return
+        if what in ("state", "players"):
+            self.kits_view.players_changed()
         if what == "state":
             self.refresh_status()
             self.settings._update_buttons()
@@ -2685,6 +2696,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.settings.load(ctrl, force=True)
         if keys & {"rp_mode", "rp_port", "rp_address", "rp_url", "rp_active", "bedrock_packs"}:
             self.packs_view.refresh()
+        if keys & {"kits", "kit_claims", "version"}:
+            self.kits_view.cfg_changed()
         self.refresh_status()
 
     def _sched_fingerprint(self, ctrl):

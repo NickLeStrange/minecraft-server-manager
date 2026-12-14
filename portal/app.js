@@ -458,7 +458,7 @@ function showHome() {
 // ---------------------------------------------------------------------------
 
 const TABS = [["console", "Console"], ["status", "Status"], ["settings", "Settings"], ["packs", "Packs"],
-              ["backups", "Backups"], ["schedule", "Schedule"]];
+              ["backups", "Backups"], ["schedule", "Schedule"], ["kits", "Kits"]];
 
 function srv() { return S.servers[view.sid]; }
 
@@ -488,7 +488,7 @@ function showServer() {
   updateBusy(id);
   updateCountdown();
   ({console: tabConsole, status: tabStatus, settings: tabSettings, packs: tabPacks, backups: tabBackups,
-    schedule: tabSchedule}[view.tab] || tabConsole)(body);
+    schedule: tabSchedule, kits: tabKits}[view.tab] || tabConsole)(body);
 }
 
 /** Something changed: redraw what shows it (keeping what's being typed). */
@@ -1097,6 +1097,130 @@ function tabSchedule(body) {
     can("templates") ? h("p", {}, h("a", {href: "#/templates"}, "Edit the message templates →")) : null);
 }
 
+// ---- kits -------------------------------------------------------------------
+
+const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+const KIT_HOW = {reloaded: "Saved. The server reloaded its data packs, so the kits work now.",
+                 later: "Saved. The kits work once the server has started.",
+                 start: "Saved. The kits work from the server's next start.", none: "Saved."};
+
+/** An id as words: "minecraft:diamond_sword" -> "Diamond Sword". */
+function idLabel(n) {
+  return String(n || "").replace(/^minecraft:/, "").replace(/[_/]/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
+/** How often a kit can be claimed, as words. */
+function kitLimitText(k) {
+  if (k.limit === "once") return "once per player";
+  if (k.limit === "every") return k.every === 1 ? (k.unit === "hours" ? "once an hour" : `once a ${k.unit.slice(0, -1)}`) : `once every ${k.every} ${k.unit}`;
+  return "no limit";
+}
+
+async function tabKits(body) {
+  const id = view.sid;
+  const s = srv();
+  if (s.cfg.type !== "java") {
+    body.replaceChildren(h("p", {class: "hint"}, "Kits are for Java Edition servers: the Bedrock server doesn't show the chat in its console, so the app can't see players asking for a kit."));
+    return;
+  }
+  const edit = can("kits", id);
+  const K = S.consts.kits;
+  const kits = JSON.parse(JSON.stringify(s.cfg.kits || []));
+  const claims = s.cfg.kit_claims || {};
+  const online = s.status.state === "Running" ? (s.status.players || []) : [];
+  body.replaceChildren(h("p", {class: "hint"}, "Loading…"));
+  if (!s.completion || s.completion.fallback) {
+    try { s.completion = await call("server.completion", {server: id}); } catch (e) { s.completion = {fallback: true}; }
+  }
+  if (view.sid !== id || view.tab !== "kits") return;
+  const lists = (s.completion && s.completion.exact && s.completion.lists) || {};
+  const datalist = (lid, names) => h("datalist", {id: lid}, (names || []).map(n => h("option", {value: n}, idLabel(n))));
+  const box = h("div", {"data-form": "kits", oninput: e => markDirty(e.target), onchange: e => markDirty(e.target)});
+  const save = async () => {
+    const r = await act("kits.set", {server: id, kits});
+    if (r !== undefined) { box.dataset.dirty = ""; toast(KIT_HOW[r] || "Saved."); refreshServer("cfg"); }
+  };
+
+  const itemEditor = (k, it, i, redraw) => {
+    it.enchants = it.enchants || [];
+    const potion = K.potion_items.includes(String(it.item).replace(/^minecraft:/, ""));
+    const ench = h("input", {type: "text", class: "short", list: "kit-ench", placeholder: "add an enchantment", "aria-label": "Enchantment", disabled: !edit});
+    const lvl = h("input", {type: "number", min: 1, max: K.max_level, value: 1, "aria-label": "Level", disabled: !edit});
+    ench.addEventListener("change", () => { lvl.value = K.max_levels[ench.value.replace(/^minecraft:/, "")] || 1; });
+    return h("div", {class: "card kit-item"},
+      h("div", {class: "row"},
+        h("input", {type: "text", list: "kit-items", value: it.item || "", "aria-label": "Item", disabled: !edit, onchange: e => { it.item = e.target.value.trim().toLowerCase(); redraw(); }}),
+        "×", h("input", {type: "number", min: 1, max: K.max_count, value: it.count || 1, "aria-label": "How many", disabled: !edit, onchange: e => { it.count = +e.target.value; }}),
+        h("span", {class: "label"}, idLabel(it.item)),
+        edit ? h("button", {class: "btn small", "aria-label": "Move up", disabled: i === 0, onclick: () => { k.items.splice(i - 1, 0, k.items.splice(i, 1)[0]); markDirty(box); redraw(); }}, "↑") : null,
+        edit ? h("button", {class: "btn small danger", "aria-label": "Remove this item", onclick: () => { k.items.splice(i, 1); markDirty(box); redraw(); }}, "✕") : null),
+      h("div", {class: "row"},
+        h("input", {type: "text", maxlength: 50, value: it.name || "", placeholder: "name shown on the item (optional)", "aria-label": "Item name", disabled: !edit, onchange: e => { it.name = e.target.value; }}),
+        h("label", {class: "inline"}, h("input", {type: "checkbox", checked: !!it.unbreakable, disabled: !edit, onchange: e => { it.unbreakable = e.target.checked; }}), "unbreakable"),
+        potion ? "potion:" : null, potion ? h("input", {type: "text", class: "short", list: "kit-potions", value: it.potion || "", placeholder: "potion type", "aria-label": "Potion type", disabled: !edit, onchange: e => { it.potion = e.target.value.trim().toLowerCase(); }}) : null),
+      h("div", {class: "row"},
+        it.enchants.map((e, j) => h("span", {class: "pill"}, `${idLabel(e[0])} ${ROMAN[e[1]] || e[1]} `,
+          edit ? h("button", {class: "btn small", "aria-label": "Remove this enchantment", onclick: () => { it.enchants.splice(j, 1); markDirty(box); redraw(); }}, "✕") : null)),
+        edit ? [ench, lvl, h("button", {class: "btn small", onclick: () => {
+          const n = ench.value.trim().toLowerCase();
+          if (!n) return;
+          it.enchants = it.enchants.filter(e => e[0] !== n).concat([[n, +lvl.value || 1]]);
+          markDirty(box); redraw();
+        }}, "＋ Enchant")] : null));
+  };
+
+  const kitCard = (k, i) => {
+    let card = null;
+    const redraw = () => card.replaceWith(kitCard(k, i));
+    const n = Object.keys(claims[k.id] || {}).length;
+    const give = h("select", {"aria-label": "Player"}, online.map(p => h("option", {value: p}, p)));
+    card = h("div", {class: "card kit"},
+      h("div", {class: "row"},
+        h("label", {class: "inline"}, h("input", {type: "checkbox", checked: k.enabled !== false, disabled: !edit, onchange: e => { k.enabled = e.target.checked; }}), "can be claimed"),
+        h("code", {}, "!kit"), h("input", {type: "text", class: "short", maxlength: 32, value: k.name || "", placeholder: "name", "aria-label": "Kit name (what players type)", disabled: !edit, onchange: e => { k.name = e.target.value.trim().toLowerCase(); }}),
+        h("input", {type: "text", maxlength: 100, value: k.desc || "", placeholder: "description (for you)", "aria-label": "Description", disabled: !edit, onchange: e => { k.desc = e.target.value; }})),
+      h("div", {class: "row"}, "For",
+        h("select", {disabled: !edit, onchange: e => { k.allow = e.target.value; redraw(); }},
+          h("option", {value: "everyone", selected: k.allow !== "players"}, "everyone"), h("option", {value: "players", selected: k.allow === "players"}, "only these players:")),
+        k.allow === "players" ? h("input", {type: "text", value: (k.players || []).join(", "), placeholder: "Alex, Sam", "aria-label": "Players", disabled: !edit,
+          onchange: e => { k.players = e.target.value.split(/[,\s]+/).map(x => x.trim()).filter(Boolean); }}) : null),
+      h("div", {class: "row"}, "Claimed",
+        h("select", {disabled: !edit, onchange: e => { k.limit = e.target.value; redraw(); }},
+          [["none", "as often as they like"], ["once", "once per player"], ["every", "once every"]].map(([v, l]) => h("option", {value: v, selected: (k.limit || "none") === v}, l))),
+        k.limit === "every" ? [h("input", {type: "number", min: 1, value: k.every || 24, "aria-label": "Wait", disabled: !edit, onchange: e => { k.every = +e.target.value; }}),
+          unitSelect(k.unit || "hours", v => { k.unit = v; markDirty(box); }, !edit)] : null),
+      h("h4", {}, "Items"),
+      (k.items || []).map((it, j) => itemEditor(k, it, j, redraw)),
+      edit && (k.items || []).length < K.max_items ? h("button", {class: "btn small", onclick: () => { (k.items = k.items || []).push({item: "bread", count: 1, enchants: []}); markDirty(box); redraw(); }}, "＋ Add an Item") : null,
+      h("div", {class: "row"},
+        h("span", {class: "small"}, `${kitLimitText(k)} · claimed by ${n}`),
+        edit && n ? h("button", {class: "btn small", onclick: async () => {
+          if (await confirmBox(`Let everyone claim ${k.name} again?`, "Who has claimed it is forgotten.", "Reset")) act("kits.reset", {server: id, id: k.id}, "Done.");
+        }}, "Reset Claims") : null,
+        h("span", {class: "spacer"}),
+        edit && online.length && (s.cfg.kits || []).some(x => x.id === k.id) ? [give, h("button", {class: "btn small", onclick: () =>
+          act("kits.give", {server: id, id: k.id, player: give.value}).then(r => r !== undefined && toast(r ? `Gave ${k.name} to ${give.value}.` : "Not given."))}, "Give Now")] : null,
+        edit ? h("button", {class: "btn small danger", onclick: async () => {
+          if (await confirmBox(`Remove kit ${k.name || ""}?`, "Players won't be able to claim it any more. Click Save Kits afterwards.", "Remove", true)) { kits.splice(i, 1); markDirty(box); draw(); }
+        }}, "Remove Kit") : null));
+    return card;
+  };
+
+  const draw = () => box.replaceChildren(...(kits.length ? kits.map(kitCard) : [h("p", {class: "hint"}, "No kits yet.")]));
+  draw();
+  const offline = (s.props.values || {})["online-mode"] === "false";
+  body.replaceChildren(h("div", {},
+    h("p", {class: "hint"}, "Players type ", h("code", {}, "!kit name"), " in the chat to get a kit's items, and ", h("code", {}, "!kit"),
+      " on its own to see their kits. Only they see the answer; the details are written to the console. Kits need Minecraft 1.13 or newer."),
+    offline ? h("div", {class: "banner warn"}, "Online mode is off, so players aren't checked with Minecraft accounts and anyone can use any name: lists of players can't be trusted.") : null,
+    lists.item ? null : h("p", {class: "hint"}, "This version's list of items is being made. Until then, type item ids such as diamond_sword."),
+    datalist("kit-items", lists.item), datalist("kit-ench", lists.enchantment), datalist("kit-potions", lists.potion),
+    box,
+    edit ? h("div", {class: "row"},
+      h("button", {class: "btn", onclick: () => { kits.push({id: Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "x"), name: "", desc: "", enabled: true, allow: "everyone", players: [], limit: "once", every: 24, unit: "hours", items: []}); markDirty(box); draw(); }}, "＋ Add a Kit"),
+      h("span", {class: "spacer"}), h("button", {class: "btn go", onclick: save}, "Save Kits")) : null));
+}
+
 // ---------------------------------------------------------------------------
 // Templates (shared by all servers)
 // ---------------------------------------------------------------------------
@@ -1180,7 +1304,7 @@ function showNew() {
 // Users (for those who may manage them)
 // ---------------------------------------------------------------------------
 
-const PERM_ORDER = ["power", "kill", "command", "update", "settings", "packs", "schedule", "templates",
+const PERM_ORDER = ["power", "kill", "command", "update", "settings", "packs", "schedule", "templates", "kits",
                     "backup.create", "backup.restore", "backup.delete", "backup.settings", "create", "remove", "audit", "users"];
 
 async function showUsers() {

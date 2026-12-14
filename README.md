@@ -28,6 +28,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
 - 👥 **Players:** see who's online, and op, kick or ban them with one click.
 - 📦 **Packs made easy:** drop in data packs, resource packs and Bedrock add-ons. The app works out what each one is and puts it in the right place, warns about packs made for another Minecraft version, and lets you remove several at once.
 - ⏰ **Schedules:** repeating chat messages, welcome messages for new players, and scheduled restarts with countdowns and verified backups.
+- 🎁 **Kits** (Java): build sets of items, with enchantments, names and potions, that players get by typing `!kit` and the kit's name. Choose who may claim each kit and how often; answers go only to the player who asked.
 - 💾 **Backups you can trust:** each backup is read back to check it, and restoring is one dialog that can make an undo backup first.
 - ⚙️ **Settings without typos:** a form for `server.properties` with switches, drop-downs and search.
 - 📊 **Resource graphs:** CPU and memory use for the last 5 minutes, and the world's size.
@@ -252,6 +253,20 @@ cd ../wiki && git add -A && git commit -m "Update from the user guide" && git pu
   is written as a `.tar.gz`, read back in full to verify it (sizes and gzip checksum), old
   automatic backups beyond a set number are removed, and the server starts again (also when the
   backup fails, with a warning). Backup folder per server.
+- **Kits (Java 1.13 and newer):** kits of items that players claim by typing `!kit <name>` in the
+  chat (`!kit` alone lists theirs). Items are picked from the server version's own item list
+  (every block, tool, food and crop), with a count (split into stacks), a custom name, any
+  enchantments and levels (stored enchantments on enchanted books), a potion type for potions
+  and tipped arrows, and unbreakable. Per kit: on or off, everyone or a list of players, and no
+  limit, once per player or once every N minutes/hours/days, remembered across restarts. The
+  kits are written into a data pack in the world (`mcsm-kits`, one function per kit, hidden from
+  the Packs tab), so a whole kit is one console command and operators' chat isn't flooded; the
+  item syntax follows the version (NBT tags before 1.20.5, item components after, the 1.21.5
+  enchantment format), and the server reloads its data packs when kits change. Answers go to the
+  asking player only (`tellraw`), the details to the console. Chat lines are matched on the
+  server's own log prefix, so a player can only ask for themselves; requests are throttled, and
+  kits the server failed to load are refused. Kits can also be given to an online player from
+  the app or the portal, and claims reset.
 - **Players:** a live count and list of who is online, with Op / Kick / Ban buttons.
 - **Settings:** a form for `server.properties` with switches, drop-downs and number
   fields, plus search. Comments and the layout of the file are kept, and a
@@ -354,7 +369,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_names.py`: set-ups made under earlier names keep working, and earlier names are gone everywhere else. `test_packaging.py`: the AppStream metainfo, update information and release checks meet the AppImage catalogue's rules. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_names.py`: set-ups made under earlier names keep working, and earlier names are gone everywhere else. `test_packaging.py`: the AppStream metainfo, update information and release checks meet the AppImage catalogue's rules. `test_kits.py`: kits are checked, their items written right for each Minecraft version, the data pack kept up to date, and only real requests answered. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -364,6 +379,8 @@ the docstring at the top of each file.
 | `completion.py` | Auto-complete in the command box, for both Java and Bedrock. |
 | `schedule.py` | Timed messages, join messages, scheduled restarts, and making, checking and restoring backups. No widgets. |
 | `schedule_ui.py` | The Schedule tab and its dialogs. |
+| `kits.py` | Kits: checking them, writing their items for each Minecraft version, their data pack, and answering `!kit` in the chat. No widgets. |
+| `kits_ui.py` | The Kits tab and its kit and item dialogs. |
 | `restore_ui.py` | The "Restore a Backup" dialog. |
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |

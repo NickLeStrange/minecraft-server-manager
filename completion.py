@@ -26,7 +26,8 @@ from gi.repository import GLib
 import core
 
 CACHE_DIR = os.path.join(GLib.get_user_cache_dir(), "mc-server-manager", "commands")
-CACHE_FORMAT = 1
+# 2: tags (such as #minecraft:curse) are no longer mixed into the lists of real names
+CACHE_FORMAT = 2
 
 # arguments that take more than one word, and arguments that take the rest of the line
 WIDTH = {"minecraft:block_pos": 3, "minecraft:vec3": 3, "minecraft:vec2": 2, "minecraft:rotation": 2,
@@ -349,7 +350,12 @@ def _data_lists(jar_path):
                 m = re.match(r"data/minecraft/([a-z_/]+)/([a-z0-9_/.-]+)\.json$", n)
                 if m:
                     reg, name = m.groups()
-                    for key in (reg, reg.split("/")[-1]):
+                    if reg.startswith("datapacks/"):    # built-in optional packs, not the game's own
+                        continue
+                    # tags/enchantment holds groups (#minecraft:curse), not enchantments: only
+                    # under its full name, so "enchantment" lists real enchantments only
+                    keys = (reg,) if reg.startswith("tags/") else (reg, reg.split("/")[-1])
+                    for key in keys:
                         found.setdefault(key, set()).add(name)
     except (OSError, zipfile.BadZipFile):
         pass

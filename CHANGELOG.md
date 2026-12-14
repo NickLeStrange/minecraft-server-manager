@@ -5,6 +5,22 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.5.0 - 2026-12-14
+
+- New: **kits** for Java servers (Minecraft 1.13 and newer). In the new Kits tab, build sets of
+  items that players get by typing `!kit` and the kit's name in the chat; `!kit` on its own
+  lists the kits a player may have. Pick any block, tool, food or other item the server's
+  version has, how many, a name, enchantments at any level, a potion type, and unbreakable.
+  Each kit can be for everyone or only for the players you list, and claimed without limit,
+  once per player, or once every so many minutes, hours or days.
+- Players are answered privately, so the chat doesn't fill up, and what was given to whom is
+  written in the Console. Kits can also be given to an online player straight away, from the
+  app or the web portal.
+- The web portal has a Kits page too, and a new permission for portal users: make and change
+  kits, and give them out.
+- Fixed: on Minecraft 1.21 and newer, the console's auto-complete suggested a few group names
+  (such as curse) as enchantments. The list is made again the next time it's needed.
+
 ## 1.4.0 - 2026-12-13
 
 - The app is now called **Overworldly**, because the name Worldkeeper was already taken. The app,

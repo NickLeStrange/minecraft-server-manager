@@ -489,6 +489,49 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
     </section>
 
     <!-- ============================================================ -->
+    <section class="panel" id="kits" data-title="🎁 Kits">
+      <h2><span class="emo">🎁</span> Kits</h2>
+      <p class="ed bedrock"><span class="chip bedrock">Bedrock</span> Kits are for Java Edition only: the Bedrock server doesn't show the chat to the app, so it can't see players asking for one.</p>
+      <div class="ed java">
+        <p><span class="chip java">Java</span> A <b>kit</b> is a set of items that players can get by typing in the chat: a starter set of tools and food for new players, a daily reward, or gear for the friends who help you build. Players type <code>!kit</code> and the kit's name, like <code>!kit starter</code>, and the items appear in their inventory. Kits work on Minecraft <b>1.13 or newer</b>.</p>
+
+        <h3>Making a kit</h3>
+        <ol class="quest" data-key="kits">
+          <li><input type="checkbox" aria-label="done">Open the <b>Kits</b> tab and click <b>Add</b>.</li>
+          <li><input type="checkbox" aria-label="done">Type a <b>Name</b>: this is what players type after <code>!kit</code>, so keep it short and without spaces, like <code>starter</code> or <code>daily</code>. The <b>Description</b> is just a note for you.</li>
+          <li><input type="checkbox" aria-label="done">Under <b>Items</b>, click <b>Add</b> and choose an item. The list has every block, tool, food, crop and other item your server's Minecraft version has: type part of a name, like “sword” or “carrot”, to find it. Choose <b>How many</b>: more than a stack (usually 64) is handed out as several stacks.</li>
+          <li><input type="checkbox" aria-label="done">Click <b>Save</b>. If the server is running, it loads the kit straight away.</li>
+        </ol>
+        <p>Each item can also have:</p>
+        <ul>
+          <li><b>A name</b> shown on the item, like “Builder's Pick”.</li>
+          <li><b>Enchantments</b>: choose one under <b>Add an enchantment</b>, pick its level and click <b>Add Enchantment</b>. The usual highest level is filled in for you (Sharpness V, Unbreaking III…), but you can give any level up to 255. On an <b>enchanted book</b>, the enchantments are stored in the book, for players to put on an item with an anvil.</li>
+          <li><b>A potion type</b>, for potions, splash potions, lingering potions and tipped arrows: Healing, Swiftness, Night Vision and so on.</li>
+          <li><b>Unbreakable</b>: tools and armour that never wear out.</li>
+        </ul>
+
+        <h3>Who can have it, and how often</h3>
+        <ul>
+          <li><b>Who may claim it</b>: <b>Everyone</b>, or <b>Only the players listed</b>. Type each player's name and press <kbd>Enter</kbd>; the names of players who have joined before are shown to help you.</li>
+          <li><b>How often</b>: <b>No limit</b>, <b>Once per player</b>, or <b>Once every…</b> so many minutes, hours or days (like once a day for a daily reward).</li>
+        </ul>
+        <p>The switch next to a kit turns it off for a while, without deleting it. In a kit's window, <b>Let Everyone Claim It Again</b> forgets who has had it.</p>
+
+        <h3>What players see</h3>
+        <ul>
+          <li><code>!kit</code> on its own lists the kits that player may have, and when they can have each one again.</li>
+          <li><code>!kit starter</code> gives them the starter kit, if they're allowed and it isn't too soon.</li>
+        </ul>
+        <p>The answer (“You got the starter kit.”, or why not) is sent <b>only to the player who asked</b>, so the chat doesn't fill up. Everything that happens is written in the <b>Console</b>, like which items were given to whom. If their inventory is full, the rest of the items drop at their feet.</p>
+        <p>To give a kit to someone right now, click the paper plane next to it and choose a player. That works whoever the kit is for and however often, and doesn't count as their claim: handy for trying a kit out.</p>
+
+        <div class="callout note"><b class="t">How it works</b>The app writes the kits into a small data pack called <code>mcsm-kits</code> in your world, so a whole kit is given with one command. You don't need to do anything with it, and it isn't listed in the Packs tab. If you change the server to a Minecraft version that doesn't have an item in a kit, the Console tells you which kit to fix, and players asking for it are told it can't be given for now.</div>
+        <div class="callout warn"><b class="t">Online mode off?</b>If <b>online-mode</b> is off in the Settings tab, players aren't checked with their Minecraft accounts, so anyone can join with any name and claim kits meant for someone else. The Kits tab warns you about this.</div>
+        <div class="callout tip"><b class="t">Keep the app running</b>Like schedules, kits are handed out while the app is running. Switch on <b>☰ → Run in Background (System Tray)</b> to keep them working without the window open.</div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
     <section class="panel" id="settings" data-title="⚙️ Settings">
       <h2><span class="emo">⚙️</span> How the settings work</h2>
       <figure><img src="img/settings.png" alt="The Settings tab"><figcaption>The Settings tab. Use the search box to find a setting quickly.</figcaption></figure>
@@ -818,7 +861,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
       <ul>
         <li><b>Servers</b> on the left show which are running and how many people are playing. Click one to open it.</li>
         <li><b>Console</b> shows the server's messages as they happen. Type a command at the bottom (if you may send commands). Players are listed on the right, with buttons for the commands you're allowed.</li>
-        <li><b>Status</b> shows CPU and memory use and the world's size. <b>Settings</b>, <b>Packs</b>, <b>Backups</b> and <b>Schedule</b> work like the tabs in the app.</li>
+        <li><b>Status</b> shows CPU and memory use and the world's size. <b>Settings</b>, <b>Packs</b>, <b>Backups</b>, <b>Schedule</b> and <b>Kits</b> work like the tabs in the app.</li>
         <li><b>Packs → Add packs</b> uploads pack files from the device you're using. You can choose several at once. Files that weren't added (because the upload was stopped, or you signed out) are deleted after a while.</li>
         <li><b>Settings</b> shows the server's settings, but a few can only be changed in the app on the server's computer: <b>RCON</b>, <b>query</b> and Java's <b>management server</b>. Each of them is another way to send commands to the server, which would get around the commands a person is allowed. Passwords in the settings, such as the RCON password, are never shown in the portal.</li>
         <li>Under <b>Manage</b>: set up new servers, edit the message templates, manage users and see the activity log, if you're allowed.</li>

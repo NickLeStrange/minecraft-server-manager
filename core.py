@@ -27,6 +27,7 @@ from datetime import datetime
 
 from gi.repository import GLib
 
+import kits
 import packs
 
 # --------------------------------------------------------------------------
@@ -918,6 +919,8 @@ class ServerController:
     def _prepare_packs(self):
         """Apply pack choices before the server starts (it reads them only at startup)."""
         try:
+            if self.is_java:
+                self.write_kits()
             # packs made for another Minecraft version can stop the server starting: turned off
             # (unless the user turned them on anyway)
             for msg in self.packs.turn_off_mismatched():
@@ -939,6 +942,12 @@ class ServerController:
                 p.save(changes)
         except (OSError, ValueError, packs.PackError) as e:
             self.info(f"Packs could not be set up: {e}")
+
+    def write_kits(self):
+        """Bring the world's kit data pack up to date with the kits (see kits.py). Returns True
+        if it changed."""
+        fmt = (packs.server_formats(self.directory) or {}).get("data")
+        return kits.write_pack(self.packs.datapack_dir(), self.cfg.get("kits") or [], fmt)
 
     def _stop_pack_host(self):
         """Stop the little web server that hands out the Java resource pack, if it runs."""
@@ -993,8 +1002,15 @@ class ServerController:
 
     def _parse_java(self, line):
         """Look for Java server events in a console line: ready, joins, leaves, player list,
-        stopping.
+        stopping, and players asking for kits.
         """
+        req = kits.match_request(line)
+        if req:
+            return self._emit("kit", req)
+        if kits.RE_FAILED.match(line):
+            return self._emit("kit_failed", line)
+        if kits.RE_RELOADING.match(line):
+            self._emit("kit_loading", None)
         if RE_JAVA_DONE.search(line):
             self._became_ready()
             return

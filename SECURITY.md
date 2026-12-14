@@ -11,8 +11,8 @@ whether the problem is still there.
 
 | Version | Security fixes |
 |---|---|
-| 1.4.x (newest) | Yes |
-| 1.3.x and older | No: please update |
+| 1.5.x (newest) | Yes |
+| 1.4.x and older | No: please update |
 
 The version is shown in the app (☰ → About) and at the bottom of the web portal's menu. See
 [CHANGELOG.md](CHANGELOG.md) for what changed in each version.

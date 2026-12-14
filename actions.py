@@ -33,6 +33,7 @@ from gi.repository import GLib
 
 import completion
 import core
+import kits as K
 import packs
 import schedule as S
 import users as U
@@ -53,6 +54,7 @@ PERMS = {
     "packs": "Add, remove and switch data packs, resource packs and add-ons",
     "schedule": "Change repeating messages, join messages and restart schedules",
     "templates": "Change the message templates (shared by all servers)",
+    "kits": "Make and change kits, choose who may claim them, and give them to players",
     "backup.create": "Make backups",
     "backup.restore": "Restore backups",
     "backup.delete": "Delete backups",
@@ -355,6 +357,9 @@ CONSTS = {
     "styles": S.STYLES, "show": [list(x) for x in S.SHOW], "placeholders": [list(x) for x in S.PLACEHOLDERS],
     "perms": PERMS, "states": {"active": list(State.ACTIVE)},
     "local_props": sorted(LOCAL_PROPS), "local_prop_prefixes": list(LOCAL_PROP_PREFIXES),
+    "kits": {"max_levels": K.MAX_LEVELS, "potion_items": sorted(K.POTION_ITEMS), "book": K.BOOK,
+             "max_items": K.MAX_ITEMS, "max_count": K.MAX_COUNT, "max_level": K.MAX_LEVEL,
+             "reserved": sorted(K.RESERVED)},
 }
 
 
@@ -420,6 +425,8 @@ class Host:
             self.cfg.data["templates_added"].append("welcome-player")
             self.cfg.save()
         self.scheduler = S.Scheduler(lambda: self.cfg.data["templates"], self.save, self._scheduled_restart)
+        self.kits = K.Kits(self.save)
+        self._kits_reload = set()  # servers whose kits changed while they were starting
         self.ctrls = {}
         self._sent = {}            # what each server's settings looked like when last sent
         self._props_mtime = {}     # server.properties modification times, to notice changes
@@ -518,6 +525,18 @@ class Host:
     def _on_ctrl(self, c, what, data):
         """Pass a controller's report on to listeners (and handle joins for join messages)."""
         sid = c.cfg["id"]
+        if what == "kit":           # a player typed !kit: answered here, not shown to windows
+            return self.kits.request(c, *data)
+        if what == "kit_failed":
+            self.kits.on_line(c, data)
+            return
+        if what == "kit_loading" or (what == "state" and c.state in (State.STARTING, State.RESTARTING)):
+            self.kits.loading(c)
+            if what == "kit_loading":
+                return
+        if what == "state" and c.state == State.RUNNING and sid in self._kits_reload:
+            self._kits_reload.discard(sid)
+            c.send("reload")
         ev = {"ev": "server", "id": sid, "what": what}
         if what == "log":
             ev["data"] = list(data)
@@ -999,7 +1018,8 @@ class Host:
         pm = c.packs
         if c.is_java:
             out = {"datapack_dir": pm.datapack_dir(), "disabled_dir": pm.disabled_dir(),
-                   "rp_dir": pm.rp_dir(), "datapacks": pm.list_datapacks(), "rps": pm.list_java_rps(),
+                   "rp_dir": pm.rp_dir(), "datapacks": [d for d in pm.list_datapacks() if not d["managed"]],
+                   "rps": pm.list_java_rps(),
                    "host_port": pm.host_port(), "host_address": pm.host_address(), "lan_ip": packs.lan_ip()}
         else:
             out = {"behavior": pm.list_bedrock(packs.BEHAVIOR), "resource": pm.list_bedrock(packs.RESOURCE),
@@ -1028,7 +1048,7 @@ class Host:
     def _datapack(self, c, name):
         """The data pack called name (on or off), or ActionError."""
         for d in c.packs.list_datapacks():
-            if d["name"] == name:
+            if d["name"] == name and not d["managed"]:
                 return d
         raise ActionError("That data pack isn't there any more.")
 
@@ -1074,7 +1094,7 @@ class Host:
             raise ActionError("Choose the packs to remove.")
         removed, problems, any_on = [], [], False
         if kind == "datapack":
-            items = {d["name"]: d for d in c.packs.list_datapacks()}
+            items = {d["name"]: d for d in c.packs.list_datapacks() if not d["managed"]}
             for n in dict.fromkeys(ids):
                 item = items.get(n)
                 if item is None:
@@ -1473,6 +1493,92 @@ class Host:
             raise ActionError("No message to send.")
         t = _clean_template(dict(t, id=t.get("id") or "test", name=t.get("name") or "Test"))
         return self.scheduler.send(c, t, left=_int(p, "left", 0, 86400, 300), force=_bool(p, "force", True))
+
+    # ---- one server: kits ------------------------------------------------------------
+    def _kit_lists(self, c):
+        """The server's own item, enchantment and potion names (None until they're known)."""
+        jar = os.path.join(c.directory, "server.jar")
+        cmds = completion.load_java_cache(c.cfg.get("version"), jar) if os.path.isfile(jar) else None
+        return cmds.lists if cmds else None
+
+    def _kit(self, c, p):
+        """The kit named by p["id"], or ActionError."""
+        kid = p.get("id")
+        kit = next((k for k in K.Kits.kits(c) if k["id"] == kid), None)
+        if kit is None:
+            raise ActionError("That kit isn't there any more.")
+        return kit
+
+    @staticmethod
+    def _java_only(c):
+        """Refuse kits on a Bedrock server."""
+        if not c.is_java:
+            raise ActionError("Kits are for Java Edition servers: the Bedrock server doesn't show "
+                              "the chat in its console, so the app can't see players asking.")
+
+    @action("kits.set", "kits")
+    def _kits_set(self, c, p, _ctx):
+        """Replace the server's kits (checked against its Minecraft version's own items when they
+        are known) and bring its kit data pack up to date. Returns how the change applies:
+        "reloaded", "later" (once the server has started), "start" or "none"."""
+        self._java_only(c)
+        try:
+            new = K.clean_kits(p.get("kits"), self._kit_lists(c))
+        except K.KitError as e:
+            raise ActionError(str(e))
+        c.cfg["kits"] = new
+        ids = {k["id"] for k in new}
+        c.cfg["kit_claims"] = {k: v for k, v in (c.cfg.get("kit_claims") or {}).items() if k in ids}
+        self.save()
+        try:
+            changed = c.write_kits()
+        except OSError as e:
+            raise ActionError(f"The kits were saved, but the server's kit data pack couldn't be written: {e}")
+        if not changed:
+            return "none"
+        c.info(f"Kits saved ({len(new)} kit{'' if len(new) == 1 else 's'}).")
+        if c.state == State.RUNNING:
+            c.send("reload")
+            return "reloaded"
+        if c.is_active():
+            self._kits_reload.add(c.cfg["id"])
+            return "later"
+        return "start"
+
+    @action("kits.reset", "kits")
+    def _kits_reset(self, c, p, _ctx):
+        """Forget who claimed a kit (or, with player, only that player's claim), so they can
+        claim it again."""
+        kit = self._kit(c, p)
+        claims = c.cfg.setdefault("kit_claims", {}).get(kit["id"]) or {}
+        player = p.get("player")
+        if player is None:
+            n = len(claims)
+            c.cfg["kit_claims"].pop(kit["id"], None)
+            c.info(f"Kit “{kit['name']}” can be claimed again by everyone ({n} claim{'' if n == 1 else 's'} forgotten).")
+        else:
+            player = _str(p, "player", 16).lower()
+            claims.pop(player, None)
+            c.info(f"Kit “{kit['name']}” can be claimed again by {player}.")
+        self.save()
+        return True
+
+    @action("kits.give", "kits")
+    def _kits_give(self, c, p, _ctx):
+        """Give a kit to an online player now (whoever may claim it, and however often): for
+        trying a kit out, or as a gift. It doesn't count as their claim."""
+        self._java_only(c)
+        kit = self._kit(c, p)
+        player = _str(p, "player", 16)
+        if c.state != State.RUNNING:
+            raise ActionError("The server isn't running.")
+        if player not in c.players:
+            raise ActionError(f"{player} isn't online.")
+        if not kit.get("items"):
+            raise ActionError("That kit has no items yet.")
+        if not kit.get("enabled", True):
+            raise ActionError("That kit is turned off. Turn it on first.")
+        return self.kits.give(c, player, kit)
 
     # ---- portal users and the activity log ---------------------------------------------
     def _store(self):

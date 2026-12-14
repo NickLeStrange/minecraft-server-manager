@@ -38,6 +38,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gi.repository import Gio, GLib
 
+import kits
+
 # The kinds of pack, as stored in the settings and shown in the app.
 DATAPACK, RESOURCE, BEHAVIOR = "datapack", "resource", "behavior"
 KIND_LABEL = {DATAPACK: "data pack", RESOURCE: "resource pack", BEHAVIOR: "behavior pack"}
@@ -813,7 +815,7 @@ class PackManager:
         msgs = []
         if self.ctrl.is_java:
             for d in self.list_datapacks():
-                if d["enabled"] and d["warning"] and not self.forced("data/" + d["name"]):
+                if d["enabled"] and d["warning"] and not d["managed"] and not self.forced("data/" + d["name"]):
                     try:
                         self.set_datapack_enabled(d, False)
                     except OSError as e:
@@ -845,7 +847,8 @@ class PackManager:
         return os.path.join(self.root, "datapacks-disabled", os.path.basename(self.ctrl.world_dir()))
 
     def list_datapacks(self):
-        """All data packs, on and off: dicts with name, path, enabled, desc and zip."""
+        """All data packs, on and off: dicts with name, path, enabled, desc and zip. "managed" marks
+        the kit pack the app writes itself (kits.py), which the Packs tab doesn't show."""
         out = []
         for enabled, d in ((True, self.datapack_dir()), (False, self.disabled_dir())):
             if not os.path.isdir(d):
@@ -859,7 +862,7 @@ class PackManager:
                     continue
                 out.append({"name": n, "path": p, "enabled": enabled, "desc": _java_desc(p),
                             "zip": os.path.isfile(p), "warning": self.datapack_warning(p),
-                            "forced": self.forced("data/" + n)})
+                            "forced": self.forced("data/" + n), "managed": enabled and n == kits.PACK})
         return sorted(out, key=lambda x: x["name"].lower())
 
     def sync_level_dat(self):
