@@ -2357,6 +2357,10 @@ class MainWindow(Adw.ApplicationWindow):
         hb.set_title_widget(Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
         tv.add_top_bar(hb)
 
+        # the background service runs older code: it stays until the service is updated, because
+        # until then the servers miss this version's features (a passing message was easy to miss)
+        self.service_banner = Adw.Banner()
+        tv.add_top_bar(self.service_banner)
         # Java-missing banner
         self.banner = Adw.Banner(button_label="Install Java…")
         self.banner.connect("button-clicked", lambda *_: self.install_java())
@@ -2418,11 +2422,19 @@ class MainWindow(Adw.ApplicationWindow):
         self._reload_server_list(select=self.cfg.data.get("selected"))
         GLib.timeout_add_seconds(1, self._tick)
         if conn.outdated:
-            text = ("The background service runs an older version of the app. Update it in ☰ → Remote Access."
-                    if conn.system else
-                    "The servers are running on the app's previous version. The update applies once they "
-                    "are stopped and the app is closed.")
-            GLib.timeout_add_seconds(1, lambda: (self.toast(text), False)[1])
+            old = f" ({conn.service_version})" if conn.service_version else ""
+            if conn.system:
+                self.service_banner.set_title(
+                    f"Your servers run on an older version of the app{old}, without this version's new "
+                    "features. Update the background service to use them.")
+                self.service_banner.set_button_label("Update…")
+                self.service_banner.connect(
+                    "button-clicked", lambda *_: remote_ui.RemoteAccessDialog(self).present(self))
+            else:
+                self.service_banner.set_title(
+                    f"Your servers run on the app's previous version{old}. This version's new features "
+                    "start once the servers are stopped and the app is closed and opened again.")
+            self.service_banner.set_revealed(True)
         self.connect("map", lambda *_: self._apply_minimize_button())
         self.connect("realize", self._watch_minimized)
         Gtk.Settings.get_default().connect(

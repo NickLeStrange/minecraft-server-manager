@@ -5,6 +5,13 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.8.1 - 2026-12-14
+
+- Fixed: after an update, the message that the background service still runs the older version
+  showed only for a moment, so the servers could miss the new features (network traffic, play
+  time, kits) without anyone noticing. A bar now stays at the top of the window until the
+  service is updated, with an **Update…** button.
+
 ## 1.8.0 - 2026-12-14
 
 - New: **how players connect**, clearer and easy to copy. The Players tab shows the server's
