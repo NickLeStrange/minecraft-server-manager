@@ -2680,6 +2680,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.refresh_status()
             self.refresh_players()
             self.settings.maybe_reload()
+            self.kits_view.cfg_changed()      # Bedrock: what the tab says about the console setting
         elif what == "cfg":
             self._cfg_changed(ctrl, data)
 

@@ -491,23 +491,26 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
     <!-- ============================================================ -->
     <section class="panel" id="kits" data-title="🎁 Kits">
       <h2><span class="emo">🎁</span> Kits</h2>
-      <p class="ed bedrock"><span class="chip bedrock">Bedrock</span> Kits are for Java Edition only: the Bedrock server doesn't show the chat to the app, so it can't see players asking for one.</p>
-      <div class="ed java">
-        <p><span class="chip java">Java</span> A <b>kit</b> is a set of items that players can get by typing in the chat: a starter set of tools and food for new players, a daily reward, or gear for the friends who help you build. Players type <code>!kit</code> and the kit's name, like <code>!kit starter</code>, and the items appear in their inventory. Kits work on Minecraft <b>1.13 or newer</b>.</p>
+      <p>A <b>kit</b> is a set of items that players can ask for: a starter set of tools and food for new players, a daily reward, or gear for the friends who help you build. Players type the kit's name, and the items appear in their inventory.</p>
+      <ul>
+        <li class="ed java"><span class="chip java">Java</span> Players type <code>!kit</code> and the kit's name in the chat, like <code>!kit starter</code>. Kits work on Minecraft <b>1.13 or newer</b>.</li>
+        <li class="ed bedrock"><span class="chip bedrock">Bedrock</span> Players type the command <code>/kit</code> and the kit's name, like <code>/kit starter</code>. Cheats don't need to be on. Kits work on Bedrock server <b>1.21.90 or newer</b>.</li>
+      </ul>
+      <div>
 
         <h3>Making a kit</h3>
         <ol class="quest" data-key="kits">
           <li><input type="checkbox" aria-label="done">Open the <b>Kits</b> tab and click <b>Add</b>.</li>
-          <li><input type="checkbox" aria-label="done">Type a <b>Name</b>: this is what players type after <code>!kit</code>, so keep it short and without spaces, like <code>starter</code> or <code>daily</code>. The <b>Description</b> is just a note for you.</li>
-          <li><input type="checkbox" aria-label="done">Under <b>Items</b>, click <b>Add</b> and choose an item. The list has every block, tool, food, crop and other item your server's Minecraft version has: type part of a name, like “sword” or “carrot”, to find it. Choose <b>How many</b>: more than a stack (usually 64) is handed out as several stacks.</li>
-          <li><input type="checkbox" aria-label="done">Click <b>Save</b>. If the server is running, it loads the kit straight away.</li>
+          <li><input type="checkbox" aria-label="done">Type a <b>Name</b>: this is what players type after <code>!kit</code> or <code>/kit</code>, so keep it short and without spaces, like <code>starter</code> or <code>daily</code>. The <b>Description</b> is just a note for you.</li>
+          <li><input type="checkbox" aria-label="done">Under <b>Items</b>, click <b>Add</b>, choose an item and <b>How many</b>: more than a stack (usually 64) is handed out as several stacks. <span class="ed java"><span class="chip java">Java</span> The item list has every block, tool, food, crop and other item your server's Minecraft version has: type part of a name, like “sword” or “carrot”, to find it.</span><span class="ed bedrock"><span class="chip bedrock">Bedrock</span> Type the item's id, like <code>diamond_sword</code>, <code>cooked_beef</code> or <code>oak_log</code>. If the server doesn't know an id, the Console says so when the kit is given.</span></li>
+          <li><input type="checkbox" aria-label="done">Click <b>Save</b>. <span class="ed java"><span class="chip java">Java</span> If the server is running, it loads the kit straight away.</span><span class="ed bedrock"><span class="chip bedrock">Bedrock</span> The first time, the app asks to turn on a server setting (see below), and the server needs a restart before players can use <code>/kit</code>. After that, changes to kits work straight away.</span></li>
         </ol>
         <p>Each item can also have:</p>
         <ul>
           <li><b>A name</b> shown on the item, like “Builder's Pick”.</li>
-          <li><b>Enchantments</b>: choose one under <b>Add an enchantment</b>, pick its level and click <b>Add Enchantment</b>. The usual highest level is filled in for you (Sharpness V, Unbreaking III…), but you can give any level up to 255. On an <b>enchanted book</b>, the enchantments are stored in the book, for players to put on an item with an anvil.</li>
-          <li><b>A potion type</b>, for potions, splash potions, lingering potions and tipped arrows: Healing, Swiftness, Night Vision and so on.</li>
-          <li><b>Unbreakable</b>: tools and armour that never wear out.</li>
+          <li><b>Enchantments</b>: choose one under <b>Add an enchantment</b>, pick its level and click <b>Add Enchantment</b>. The usual highest level is filled in for you (Sharpness V, Unbreaking III…). <span class="ed java"><span class="chip java">Java</span> You can give any level up to 255.</span><span class="ed bedrock"><span class="chip bedrock">Bedrock</span> That's also the highest level, and only enchantments that fit the item can go on it (no Efficiency on a sword): any that don't fit are left out, and the Console says so.</span> On an <b>enchanted book</b>, the enchantments are stored in the book, for players to put on an item with an anvil.</li>
+          <li><b>A potion type</b>, for potions, splash potions, lingering potions and tipped arrows: Healing, Swiftness, Night Vision and so on. <span class="ed bedrock"><span class="chip bedrock">Bedrock</span> A tipped arrow is an <b>Arrow</b> with a potion type, and potions and tipped arrows can't have a name or enchantments.</span></li>
+          <li class="ed java"><span class="chip java">Java</span> <b>Unbreakable</b>: tools and armour that never wear out. (Bedrock has no unbreakable items.)</li>
         </ul>
 
         <h3>Who can have it, and how often</h3>
@@ -519,13 +522,19 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
 
         <h3>What players see</h3>
         <ul>
-          <li><code>!kit</code> on its own lists the kits that player may have, and when they can have each one again.</li>
-          <li><code>!kit starter</code> gives them the starter kit, if they're allowed and it isn't too soon.</li>
+          <li><code>!kit</code> (<code>/kit</code> on Bedrock) on its own lists the kits that player may have, and when they can have each one again.</li>
+          <li><code>!kit starter</code> (<code>/kit starter</code>) gives them the starter kit, if they're allowed and it isn't too soon.</li>
         </ul>
         <p>The answer (“You got the starter kit.”, or why not) is sent <b>only to the player who asked</b>, so the chat doesn't fill up. Everything that happens is written in the <b>Console</b>, like which items were given to whom. If their inventory is full, the rest of the items drop at their feet.</p>
         <p>To give a kit to someone right now, click the paper plane next to it and choose a player. That works whoever the kit is for and however often, and doesn't count as their claim: handy for trying a kit out.</p>
 
-        <div class="callout note"><b class="t">How it works</b>The app writes the kits into a small data pack called <code>mcsm-kits</code> in your world, so a whole kit is given with one command. You don't need to do anything with it, and it isn't listed in the Packs tab. If you change the server to a Minecraft version that doesn't have an item in a kit, the Console tells you which kit to fix, and players asking for it are told it can't be given for now.</div>
+        <div class="callout note ed java"><b class="t"><span class="chip java">Java</span> How it works</b>The app writes the kits into a small data pack called <code>mcsm-kits</code> in your world, so a whole kit is given with one command. You don't need to do anything with it, and it isn't listed in the Packs tab. If you change the server to a Minecraft version that doesn't have an item in a kit, the Console tells you which kit to fix, and players asking for it are told it can't be given for now.</div>
+        <div class="ed bedrock">
+          <h3><span class="chip bedrock">Bedrock</span> The kit add-on and the console</h3>
+          <p>The Bedrock server doesn't show the chat to the app, so on Bedrock the app puts a small add-on (a behavior pack called <code>mcsm-kits</code>) on the server. It adds the <code>/kit</code> command, and tells the app through the server's console when a player uses it. You don't need to do anything with it, and it isn't listed in the Packs tab. It's only there while you have kits that can be claimed.</p>
+          <p>For the add-on to talk to the app, the server setting <code>content-log-console-output-enabled</code> must be on. When you save your first kit, the app explains this and asks before turning it on.</p>
+          <div class="callout warn"><b class="t">Don't be alarmed by new messages</b>With that setting on, <b>warnings and errors from add-ons</b> also show in the <b>Console</b> tab, sometimes in yellow or red. That's normal and doesn't mean anything is broken: the server used to keep these to itself. If you remove all your kits, the app turns the setting off again (unless you had turned it on yourself). If you turn it off in the Settings tab, players can still type <code>/kit</code>, but the app can't see them, and the Console says so when the server starts.</div>
+        </div>
         <div class="callout warn"><b class="t">Online mode off?</b>If <b>online-mode</b> is off in the Settings tab, players aren't checked with their Minecraft accounts, so anyone can join with any name and claim kits meant for someone else. The Kits tab warns you about this.</div>
         <div class="callout tip"><b class="t">Keep the app running</b>Like schedules, kits are handed out while the app is running. Switch on <b>☰ → Run in Background (System Tray)</b> to keep them working without the window open.</div>
       </div>

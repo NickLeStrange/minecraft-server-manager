@@ -5,6 +5,18 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.6.0 - 2026-12-14
+
+- New: **kits for Bedrock servers** (1.21.90 and newer). Players type the command `/kit` and a
+  kit's name, without cheats; `/kit` on its own lists their kits. Kits work as on Java: who may
+  claim them, how often, private answers, and the details in the Console. Items can have a name
+  and enchantments (up to their usual highest level), and potions and tipped arrows a potion type.
+- On Bedrock, kits use a small add-on that the app puts on the server, and the server setting
+  `content-log-console-output-enabled`, which lets the app see players typing `/kit`. Before
+  turning it on, the app and the web portal explain that warnings and errors from add-ons will
+  then show in the Console too, which is normal. It's turned off again when the last kit is
+  removed. The server needs one restart before players can use `/kit`.
+
 ## 1.5.0 - 2026-12-14
 
 - New: **kits** for Java servers (Minecraft 1.13 and newer). In the new Kits tab, build sets of

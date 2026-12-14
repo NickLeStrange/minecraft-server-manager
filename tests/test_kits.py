@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
 """Kits (kits.py): checking them, writing their items for each Minecraft version, the data pack,
-and answering players who type !kit.
+and answering players who type !kit; on Bedrock, the kit add-on and players who type /kit.
 
 The item lines below are the ones real servers (1.18.2, 1.20.4, 1.20.6, 1.21.4, 1.21.5 and 26.4)
 accepted, with every kind of extra, when kits were made: if one changes, try it on a real server
-of that version before changing the test."""
+of that version before changing the test. The Bedrock add-on, its lines and the potion data values
+were tried on a real Bedrock server 1.26.70."""
 import json
 import os
 import shutil
@@ -350,7 +351,8 @@ class Actions(unittest.TestCase):
             with self.subTest(kits=kits), self.assertRaises(self.A.ActionError):
                 self.run_action("kits.set", {"kits": kits})
         self.c.is_java = False
-        with self.assertRaises(self.A.ActionError):
+        self.c.cfg = {"id": "s1", "type": "bedrock", "version": "1.21.80.3"}
+        with self.assertRaises(self.A.ActionError, msg="too old for the kit add-on"):
             self.run_action("kits.set", {"kits": []})
 
     def test_removed_kits_forget_their_claims(self):
@@ -375,6 +377,214 @@ class Actions(unittest.TestCase):
         self.assertIn("kits", self.A.PERMS)
         for name in ("kits.set", "kits.reset", "kits.give"):
             self.assertEqual(self.A.ACTIONS[name].perm, "kits")
+
+
+
+# --------------------------------------------------------------------------
+# Bedrock Edition
+# --------------------------------------------------------------------------
+
+TOKEN = "0123456789abcdef"
+
+
+class BedrockItems(unittest.TestCase):
+    def clean(self, **kw):
+        it = {"item": "diamond_sword", "count": 1}
+        it.update(kw)
+        return K.clean_item(it, bedrock=True)
+
+    def test_limits_of_bedrock(self):
+        self.assertEqual(self.clean(enchants=[["sharpness", 5], ["binding", 1]])["enchants"],
+                         [["sharpness", 5], ["binding", 1]])
+        self.assertEqual(self.clean(item="arrow", count=70, potion="long_poison")["potion"], "long_poison")
+        for kw in ({"unbreakable": True}, {"enchants": [["sharpness", 6]]}, {"enchants": [["sweeping_edge", 1]]},
+                   {"item": "tipped_arrow", "potion": "swiftness"}, {"item": "potion", "potion": "luck"},
+                   {"item": "potion", "potion": "healing", "name": "Heal"}, {"potion": "healing"}):
+            with self.subTest(kw=kw), self.assertRaises(K.KitError):
+                self.clean(**kw)
+
+    def test_gamertags(self):
+        k = K.clean_kit({"name": "vip", "allow": "players", "players": ["Steve Two", "steve two", "Ab#1234"]},
+                        bedrock=True)
+        self.assertEqual(k["players"], ["Steve Two", "Ab#1234"])
+        with self.assertRaises(K.KitError):
+            K.clean_kit({"name": "vip", "players": ['Bad"Name']}, bedrock=True)
+
+    def test_lines(self):
+        kit = K.clean_kit({"name": "s", "items": [
+            {"item": "diamond_sword", "name": 'My "Blade"', "enchants": [["sharpness", 5]]},
+            {"item": "splash_potion", "count": 2, "potion": "healing"},
+            {"item": "arrow", "count": 70, "potion": "swiftness"},
+            {"item": "bread", "count": 100}]}, bedrock=True)
+        lines = K.bedrock_lines(kit, "Steve Two", TOKEN)
+        self.assertTrue(lines[0].startswith("scriptevent mcsm:kits {"))
+        self.assertEqual(json.loads(lines[0].split(" ", 2)[2]),
+                         {"t": TOKEN, "p": "Steve Two", "i": "minecraft:diamond_sword", "n": 1,
+                          "name": 'My "Blade"', "e": [["sharpness", 5]]})
+        # data values as the server reports them: healing 21, swiftness 14 (+1 on an arrow)
+        self.assertEqual(lines[1:4], ['give "Steve Two" minecraft:splash_potion 2 21',
+                                      'give "Steve Two" minecraft:arrow 64 15', 'give "Steve Two" minecraft:arrow 6 15'])
+        self.assertEqual(json.loads(lines[4].split(" ", 2)[2])["n"], 100, "the script splits it into stacks")
+        self.assertTrue(all(len(x) < K.SCRIPTEVENT_MAX for x in lines))
+
+    def test_script_lines(self):
+        line = '[2026-12-14 19:50:33:383 WARN] [Scripting] [mcsm-kits %s] {"r":"ask","p":"Steve Two","k":"starter"}'
+        self.assertEqual(K.match_bedrock(line % TOKEN, TOKEN), {"r": "ask", "p": "Steve Two", "k": "starter"})
+        self.assertIsNone(K.match_bedrock(line % "fedcba9876543210", TOKEN), "another add-on can't pose as ours")
+        self.assertIsNone(K.match_bedrock(line % TOKEN, None))
+        self.assertIsNone(K.match_bedrock((line % TOKEN).replace("WARN]", "INFO]"), TOKEN))
+        self.assertIsNone(K.match_bedrock(line.replace("{", "x{", 1) % TOKEN, TOKEN))
+        self.assertTrue(K.RE_SENT.match("[2026-12-14 20:07:57:858 INFO] Script event mcsm:kits has been sent"))
+
+    def test_versions(self):
+        self.assertTrue(K.bedrock_supported("1.26.70.3"))
+        self.assertTrue(K.bedrock_supported("1.21.90.28"))
+        self.assertFalse(K.bedrock_supported("1.21.84.1"))
+        self.assertTrue(K.bedrock_supported("existing"), "unknown: allowed")
+
+
+class BedrockPack(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="mcsm-bkits-")
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.world = os.path.join(self.d, "worlds", "Bedrock level")
+        os.makedirs(self.world)
+        self.entries = os.path.join(self.world, "world_behavior_packs.json")
+        with open(self.entries, "w") as f:
+            json.dump([{"pack_id": "other", "version": [1, 0, 0]}], f)
+        self.cfg = {"id": "b1", "type": "bedrock", "kits": [K.clean_kit({"name": "s", "items": [{"item": "bread"}]},
+                                                                         bedrock=True)]}
+
+    def test_written_and_removed(self):
+        self.assertTrue(K.write_bedrock(self.d, self.world, self.cfg))
+        token = self.cfg["kit_token"]
+        self.assertTrue(K.TOKEN_RE.fullmatch(token))
+        pack = os.path.join(self.d, "behavior_packs", K.BEDROCK_PACK)
+        with open(os.path.join(pack, "manifest.json")) as f:
+            man = json.load(f)
+        self.assertEqual(man["dependencies"], [{"module_name": "@minecraft/server", "version": "2.0.0"}])
+        with open(os.path.join(pack, "scripts", "main.js")) as f:
+            script = f.read()
+        self.assertIn(f'const TOKEN = "{token}";', script)
+        self.assertIn("ScriptEventSource.Server", script)
+        with open(self.entries) as f:
+            self.assertEqual(json.load(f), [{"pack_id": "other", "version": [1, 0, 0]},
+                                            {"pack_id": man["header"]["uuid"], "version": [1, 0, 0]}])
+        self.assertFalse(K.write_bedrock(self.d, self.world, self.cfg), "nothing changed")
+        self.assertEqual(self.cfg["kit_token"], token, "the token is kept")
+        self.cfg["kits"][0]["enabled"] = False
+        self.assertTrue(K.write_bedrock(self.d, self.world, self.cfg))
+        self.assertFalse(os.path.exists(pack))
+        with open(self.entries) as f:
+            self.assertEqual(json.load(f), [{"pack_id": "other", "version": [1, 0, 0]}])
+
+    def test_fixed_uuids_per_server(self):
+        self.assertEqual(K.bedrock_pack_uuids("b1"), K.bedrock_pack_uuids("b1"))
+        self.assertNotEqual(K.bedrock_pack_uuids("b1")[0], K.bedrock_pack_uuids("b2")[0])
+
+
+class BedrockRequests(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000.0
+        self.k = K.Kits(lambda: None, clock=lambda: self.now)
+        self.srv = FakeServer([], players=("Steve Two",))
+        self.srv.cfg = {"id": "b1", "type": "bedrock", "kit_token": TOKEN,
+                        "kits": K.clean_kits([{"id": "a1", "name": "starter", "limit": "once",
+                                               "items": [{"item": "bread", "count": 3}]}], bedrock=True)}
+
+    def test_claim(self):
+        self.k.on_script(self.srv, {"r": "ready"})
+        self.k.on_script(self.srv, {"r": "ask", "p": "Steve Two", "k": "starter"})
+        self.assertTrue(self.srv.sent[0].startswith("scriptevent mcsm:kits "))
+        self.assertTrue(self.srv.sent[1].startswith('tellraw "Steve Two" {"rawtext"'))
+        self.assertIn("You got the starter kit.", json.loads(self.srv.sent[1].split(" ", 3)[3])["rawtext"][0]["text"])
+        self.assertEqual(self.srv.cfg["kit_claims"], {"a1": {"steve two": self.now}})
+        self.srv.sent.clear()
+        self.now += 10
+        self.k.on_script(self.srv, {"r": "ask", "p": "Steve Two", "k": None})
+        self.assertEqual(len(self.srv.sent), 1)
+        self.assertIn("/kit and a name", self.srv.sent[0])
+
+    def test_not_ready_not_given(self):
+        self.assertFalse(self.k.give(self.srv, "Steve Two", self.srv.cfg["kits"][0]))
+        self.k.on_script(self.srv, {"r": "ready"})
+        self.assertTrue(self.k.ready(self.srv))
+        self.k.loading(self.srv)
+        self.assertFalse(self.k.ready(self.srv), "started again: wait for the add-on again")
+
+    def test_bad_messages(self):
+        self.k.on_script(self.srv, {"r": "ask", "p": 'x"y', "k": "starter"})
+        self.k.on_script(self.srv, {"r": "ask", "p": 5})
+        self.assertEqual(self.srv.sent, [])
+        self.k.on_script(self.srv, {"r": "bad", "p": "Steve Two", "i": "minecraft:nope", "why": "item"})
+        self.assertIn("no item called", self.srv.lines[-1])
+
+
+class BedrockActions(Actions):
+    """The kit actions on a Bedrock stand-in server, and the console setting."""
+
+    def setUp(self):
+        super().setUp()
+        d = self.c.directory
+        test = self
+
+        class Props:
+            values = {}
+
+            def get(self, k, default=None):
+                return self.values.get(k, default)
+
+            def save(self, changes):
+                self.values.update(changes)
+        self.c.props = Props()
+        self.c.is_java = False
+        self.c.cfg = {"id": "b1", "type": "bedrock", "version": "1.26.70.3"}
+        self.c.write_kits = lambda: K.write_bedrock(d, os.path.join(d, "worlds", "w"), test.c.cfg)
+        self.host._kit_lists = lambda c: None
+
+    def test_set_writes_the_pack_and_reloads(self):
+        kits = [{"name": "starter", "items": [{"item": "bread"}]}]
+        self.assertEqual(self.run_action("kits.set", {"kits": kits}), "confirm")
+        self.assertNotIn("kits", self.c.cfg, "nothing saved until the user agrees")
+        self.assertEqual(self.run_action("kits.set", {"kits": kits, "console_log": True}), "restart")
+        self.assertEqual(self.c.props.values[K.CONTENT_LOG], "true")
+        self.assertTrue(self.c.cfg["kits_content_log"])
+        self.assertEqual(self.run_action("kits.set", {"kits": self.c.cfg["kits"]}), "none",
+                         "kit changes need no restart")
+        self.c.state = self.State.STOPPED
+        self.assertEqual(self.run_action("kits.set", {"kits": []}), "start")
+        self.assertEqual(self.c.props.values[K.CONTENT_LOG], "false", "turned off again with the last kit")
+        self.assertFalse(os.path.exists(os.path.join(self.c.directory, "behavior_packs", K.PACK)))
+
+    def test_setting_left_alone_if_the_user_had_it_on(self):
+        self.c.props.values = {K.CONTENT_LOG: "true"}
+        self.assertEqual(self.run_action("kits.set", {"kits": [{"name": "a", "items": [{"item": "bread"}]}]}), "restart")
+        self.run_action("kits.set", {"kits": []})
+        self.assertEqual(self.c.props.values[K.CONTENT_LOG], "true")
+
+    def test_removed_kits_forget_their_claims(self):
+        self.c.props.values = {K.CONTENT_LOG: "true"}
+        super().test_removed_kits_forget_their_claims()
+
+    def test_give(self):
+        self.c.props.values = {K.CONTENT_LOG: "true"}
+        self.run_action("kits.set", {"kits": [{"id": "a1", "name": "a", "items": [{"item": "bread"}]}]})
+        with self.assertRaises(self.A.ActionError, msg="the add-on hasn't started"):
+            self.run_action("kits.give", {"id": "a1", "player": "Alex"})
+        self.host.kits.on_script(self.c, {"r": "ready"})
+        self.c.sent.clear()
+        self.assertTrue(self.run_action("kits.give", {"id": "a1", "player": "Alex"}))
+        self.assertTrue(self.c.sent[0].startswith("scriptevent mcsm:kits "))
+
+    def test_set_refuses_bad_kits(self):
+        with self.assertRaises(self.A.ActionError):
+            self.run_action("kits.set", {"kits": [{"name": "x", "items": [{"item": "bow", "unbreakable": True}]}]})
+
+    def test_token_hidden_from_the_portal(self):
+        class Session:
+            def can(self, perm):
+                return False
+        self.assertNotIn("kit_token", self.A.cfg_for(Session(), {"id": "b1", "kit_token": TOKEN}))
 
 
 if __name__ == "__main__":

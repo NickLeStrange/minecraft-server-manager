@@ -146,6 +146,7 @@ SECRET_PROPS = {"rcon.password", "management-server-secret", "management-server-
 # The app's options for a server that are folders or programs on this computer: not shown to
 # portal users
 PATH_CFG_KEYS = ("dir", "java_path", "backup_dir")
+SECRET_CFG_KEYS = ("kit_token",)   # the Bedrock kit add-on's token: an add-on that knew it could pose as players
 
 
 def local_prop(key):
@@ -166,7 +167,7 @@ def cfg_for(session, cfg):
     computer, unless it's the desktop)."""
     if cfg is None or session.can(LOCAL):
         return cfg
-    return {k: v for k, v in cfg.items() if k not in PATH_CFG_KEYS}
+    return {k: v for k, v in cfg.items() if k not in PATH_CFG_KEYS and k not in SECRET_CFG_KEYS}
 
 
 def snapshot_for(session, snap):
@@ -359,7 +360,10 @@ CONSTS = {
     "local_props": sorted(LOCAL_PROPS), "local_prop_prefixes": list(LOCAL_PROP_PREFIXES),
     "kits": {"max_levels": K.MAX_LEVELS, "potion_items": sorted(K.POTION_ITEMS), "book": K.BOOK,
              "max_items": K.MAX_ITEMS, "max_count": K.MAX_COUNT, "max_level": K.MAX_LEVEL,
-             "reserved": sorted(K.RESERVED)},
+             "reserved": sorted(K.RESERVED),
+             "bedrock": {"max_levels": K.BEDROCK_ENCHANTS, "potions": sorted(K.BEDROCK_POTIONS),
+                         "potion_items": sorted(K.BEDROCK_POTION_ITEMS), "min": ".".join(map(str, K.BEDROCK_MIN)),
+                         "content_log": K.CONTENT_LOG}},
 }
 
 
@@ -530,6 +534,8 @@ class Host:
         if what == "kit_failed":
             self.kits.on_line(c, data)
             return
+        if what == "kit_script":    # the Bedrock kit script: a player typed /kit, or it's ready
+            return self.kits.on_script(c, data)
         if what == "kit_loading" or (what == "state" and c.state in (State.STARTING, State.RESTARTING)):
             self.kits.loading(c)
             if what == "kit_loading":
@@ -537,6 +543,8 @@ class Host:
         if what == "state" and c.state == State.RUNNING and sid in self._kits_reload:
             self._kits_reload.discard(sid)
             c.send("reload")
+        if what == "state" and c.state == State.RUNNING:
+            self.kits.started(c)
         ev = {"ev": "server", "id": sid, "what": what}
         if what == "log":
             ev["data"] = list(data)
@@ -1496,7 +1504,11 @@ class Host:
 
     # ---- one server: kits ------------------------------------------------------------
     def _kit_lists(self, c):
-        """The server's own item, enchantment and potion names (None until they're known)."""
+        """The server's own item, enchantment and potion names (None until they're known). On
+        Bedrock only the enchantments and potions are checked (kits.py has them): the item list
+        read from the server's files isn't complete enough to refuse items that aren't on it."""
+        if not c.is_java:
+            return None
         jar = os.path.join(c.directory, "server.jar")
         cmds = completion.load_java_cache(c.cfg.get("version"), jar) if os.path.isfile(jar) else None
         return cmds.lists if cmds else None
@@ -1510,26 +1522,37 @@ class Host:
         return kit
 
     @staticmethod
-    def _java_only(c):
-        """Refuse kits on a Bedrock server."""
-        if not c.is_java:
-            raise ActionError("Kits are for Java Edition servers: the Bedrock server doesn't show "
-                              "the chat in its console, so the app can't see players asking.")
+    def _kits_supported(c):
+        """Refuse kits on a Bedrock server too old for the kit script."""
+        if not c.is_java and not K.bedrock_supported(c.cfg.get("version")):
+            raise ActionError("Kits need Bedrock server 1.21.90 or newer. Update the server first.")
 
     @action("kits.set", "kits")
     def _kits_set(self, c, p, _ctx):
         """Replace the server's kits (checked against its Minecraft version's own items when they
-        are known) and bring its kit data pack up to date. Returns how the change applies:
-        "reloaded", "later" (once the server has started), "start" or "none"."""
-        self._java_only(c)
+        are known) and bring its kit pack up to date. Returns how the change applies: "reloaded",
+        "later" (once the server has started), "start", "restart" (Bedrock: the kit add-on or
+        the console setting starts with the server) or "none".
+
+        On Bedrock the kit add-on needs the server setting content-log-console-output-enabled,
+        which also shows other add-ons' messages in the console. If it's off, nothing is saved
+        and "confirm" is returned: the user is told what it does, and the kits are sent again
+        with console_log true to turn it on."""
+        self._kits_supported(c)
+        bedrock = not c.is_java
         try:
-            new = K.clean_kits(p.get("kits"), self._kit_lists(c))
+            new = K.clean_kits(p.get("kits"), self._kit_lists(c), bedrock)
         except K.KitError as e:
             raise ActionError(str(e))
+        log_on = bedrock and (c.props.get(K.CONTENT_LOG) or "").strip().lower() == "true"
+        if bedrock and K.live(new) and not log_on and not _bool(p, "console_log", False):
+            return "confirm"
         c.cfg["kits"] = new
         ids = {k["id"] for k in new}
         c.cfg["kit_claims"] = {k: v for k, v in (c.cfg.get("kit_claims") or {}).items() if k in ids}
         self.save()
+        if bedrock:
+            return self._kits_bedrock(c, new, log_on)
         try:
             changed = c.write_kits()
         except OSError as e:
@@ -1545,6 +1568,33 @@ class Host:
             return "later"
         return "start"
 
+    def _kits_bedrock(self, c, new, log_on):
+        """kits.set's second half on Bedrock: the kit add-on and the console setting."""
+        try:
+            changed = c.write_kits()
+            if K.live(new) and not log_on:
+                c.props.save({K.CONTENT_LOG: "true"})
+                c.cfg["kits_content_log"] = True    # turned on by the app: turned off with the last kit
+                c.info(f"Turned on {K.CONTENT_LOG} in server.properties, so the app can see players "
+                       "typing /kit. Other add-ons' warnings and errors now show in this console too.")
+                changed = True
+            elif not K.live(new) and log_on and c.cfg.pop("kits_content_log", False):
+                c.props.save({K.CONTENT_LOG: "false"})
+                c.info(f"Turned {K.CONTENT_LOG} off again in server.properties: there are no kits to claim.")
+                changed = True
+        except OSError as e:
+            raise ActionError(f"The kits were saved, but the server's kit add-on couldn't be set up: {e}")
+        finally:
+            self.save()
+        c.info(f"Kits saved ({len(new)} kit{'' if len(new) == 1 else 's'}).")
+        if changed and c.is_active():
+            c.info("Restart the server so players can use /kit." if K.live(new) else
+                   "The kit add-on goes away when the server restarts.")
+            return "restart"
+        if changed:
+            return "start"
+        return "none"
+
     @action("kits.reset", "kits")
     def _kits_reset(self, c, p, _ctx):
         """Forget who claimed a kit (or, with player, only that player's claim), so they can
@@ -1557,7 +1607,7 @@ class Host:
             c.cfg["kit_claims"].pop(kit["id"], None)
             c.info(f"Kit “{kit['name']}” can be claimed again by everyone ({n} claim{'' if n == 1 else 's'} forgotten).")
         else:
-            player = _str(p, "player", 16).lower()
+            player = _str(p, "player", 32).lower()
             claims.pop(player, None)
             c.info(f"Kit “{kit['name']}” can be claimed again by {player}.")
         self.save()
@@ -1567,9 +1617,8 @@ class Host:
     def _kits_give(self, c, p, _ctx):
         """Give a kit to an online player now (whoever may claim it, and however often): for
         trying a kit out, or as a gift. It doesn't count as their claim."""
-        self._java_only(c)
         kit = self._kit(c, p)
-        player = _str(p, "player", 16)
+        player = _str(p, "player", 32 if not c.is_java else 16)
         if c.state != State.RUNNING:
             raise ActionError("The server isn't running.")
         if player not in c.players:
@@ -1578,6 +1627,8 @@ class Host:
             raise ActionError("That kit has no items yet.")
         if not kit.get("enabled", True):
             raise ActionError("That kit is turned off. Turn it on first.")
+        if not c.is_java and not self.kits.ready(c):
+            raise ActionError("The kit add-on isn't running yet. Restart the server first.")
         return self.kits.give(c, player, kit)
 
     # ---- portal users and the activity log ---------------------------------------------

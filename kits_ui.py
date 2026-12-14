@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
-"""The Kits tab: kits of items that players get by typing !kit and a kit's name (Java only).
+"""The Kits tab: kits of items that players get by typing !kit (Java) or /kit (Bedrock) and a
+kit's name.
 
 The kits themselves, and handing them out, are in kits.py and the service; this is the designer.
 """
@@ -25,7 +26,16 @@ UNITS = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")]
 HOW = {"reloaded": "Saved. The server reloaded its data packs, so the kits work now.",
        "later": "Saved. The kits work once the server has started.",
        "start": "Saved. The kits work from the server's next start.",
+       "restart": "Saved. Restart the server so the change takes effect.",
        "none": "Saved."}
+CONSOLE_LOG_BODY = (
+    "On Bedrock, kits work through a small add-on that the app puts on this server. It adds the "
+    "/kit command for players, and tells the app through the server's console when someone uses it. "
+    "For that, the app turns on the server setting {key}.\n\n"
+    "After that, warnings and errors from add-ons also show in the Console tab, sometimes in yellow "
+    "or red. That's normal and doesn't mean anything is broken. The setting is turned off again if "
+    "you remove all the kits.\n\n"
+    "The server needs a restart before players can use /kit.")
 
 
 def _old_version(version):
@@ -106,11 +116,16 @@ class ItemDialog(Adw.Dialog):
         super().__init__(title="Add an Item" if is_new else "Item", content_width=520, content_height=640)
         self.editor, self.item, self.is_new = editor, item, is_new
         self.enchants = [list(e) for e in item.get("enchants", [])]
+        self.bedrock = editor.view.bedrock
+        self.potion_items = K.BEDROCK_POTION_ITEMS if self.bedrock else K.POTION_ITEMS
+        self.max_levels = K.BEDROCK_ENCHANTS if self.bedrock else K.MAX_LEVELS
         lists = editor.view.lists() or {}
         page = _dialog_frame(self, self.title_text(), "Add" if is_new else "Done", self._save)
         g = Adw.PreferencesGroup()
         self.item_pick = Picker("Item", lists.get("item"), item.get("item", "bread"),
                                 "Every block, tool, food and other item this server's version has. Type to search.")
+        if self.bedrock:
+            self.item_pick.row.set_title("Item id, such as diamond_sword, cooked_beef or oak_log")
         g.add(self.item_pick.row)
         self.count = Adw.SpinRow.new_with_range(1, K.MAX_COUNT, 1)
         self.count.set_title("How many")
@@ -121,10 +136,13 @@ class ItemDialog(Adw.Dialog):
         g.add(self.name)
         self.unbreakable = Adw.SwitchRow(title="Unbreakable", subtitle="Tools and armour that never wear out",
                                          active=item.get("unbreakable", False))
+        self.unbreakable.set_visible(not self.bedrock)    # Bedrock has no unbreakable items
         g.add(self.unbreakable)
         page.add(g)
 
-        self.potion_group = Adw.PreferencesGroup(title="Potion")
+        self.potion_group = Adw.PreferencesGroup(
+            title="Potion", description="On Bedrock, potions and tipped arrows can't have a name or "
+                                        "enchantments." if self.bedrock else None)
         self.potion_pick = Picker("Potion type", lists.get("potion"), item.get("potion") or "swiftness")
         self.potion_group.add(self.potion_pick.row)
         page.add(self.potion_group)
@@ -156,16 +174,22 @@ class ItemDialog(Adw.Dialog):
     def _item_changed(self):
         """Show the potion choice only for potions and tipped arrows, and explain books."""
         item = K.short(self.item_pick.get())
-        self.potion_group.set_visible(item in K.POTION_ITEMS)
+        self.potion_group.set_visible(item in self.potion_items)
         self.ench_group.set_description(
             "On an enchanted book, these are stored in the book for use on an anvil." if item == K.BOOK else
+            "Only enchantments that fit the item can be given: the server leaves out others and says "
+            "so in the console." if self.bedrock else
             "Any enchantment can go on any item; the usual highest level is filled in for you.")
 
     def _level_hint(self):
         """Fill in the enchantment's usual highest level."""
-        top = K.MAX_LEVELS.get(K.short(self.ench_pick.get()), 1)
+        top = self.max_levels.get(K.short(self.ench_pick.get()), 1)
+        if self.bedrock:
+            self.level.set_range(1, top)
+            self.level.set_subtitle(f"Up to {top} on Bedrock.")
+        else:
+            self.level.set_subtitle(f"Usually up to {top}. Levels up to {K.MAX_LEVEL} can be given.")
         self.level.set_value(top)
-        self.level.set_subtitle(f"Usually up to {top}. Levels up to {K.MAX_LEVEL} can be given.")
 
     def _add_enchant(self):
         """Add (or change the level of) the enchantment chosen below."""
@@ -197,9 +221,9 @@ class ItemDialog(Adw.Dialog):
         item = K.short(self.item_pick.get())
         new = {"item": item, "count": int(self.count.get_value()), "name": self.name.get_text().strip(),
                "enchants": self.enchants, "unbreakable": self.unbreakable.get_active(),
-               "potion": K.short(self.potion_pick.get()) if item in K.POTION_ITEMS else ""}
+               "potion": K.short(self.potion_pick.get()) if item in self.potion_items else ""}
         try:
-            new = K.clean_item(new, self.editor.view.lists())
+            new = K.clean_item(new, self.editor.view.lists(), self.bedrock)
         except K.KitError as e:
             return self.editor.view.win.toast(str(e))
         self.item.clear()
@@ -217,7 +241,8 @@ class KitDialog(Adw.Dialog):
                          content_height=720)
         self.view, self.kit, self.is_new = view, kit, is_new
         page = _dialog_frame(self, "", "Add" if is_new else "Save", self._save)
-        g = Adw.PreferencesGroup(description="Players type !kit and the name in the chat to get the items.")
+        g = Adw.PreferencesGroup(description="Players type /kit and the name to get the items." if view.bedrock
+                                 else "Players type !kit and the name in the chat to get the items.")
         self.name = Adw.EntryRow(title="Name (what players type)", text=kit.get("name", ""))
         g.add(self.name)
         self.desc = Adw.EntryRow(title="Description (optional, for you)", text=kit.get("desc", ""))
@@ -293,7 +318,9 @@ class KitDialog(Adw.Dialog):
         name = self.add_player.get_text().strip()
         if not name:
             return
-        if not K.PLAYER_RE.fullmatch(name):
+        if self.view.bedrock and not K.BEDROCK_PLAYER_RE.fullmatch(name):
+            return self.view.win.toast(f"“{name}” isn't a Bedrock gamertag (letters, digits and spaces, up to 32).")
+        if not self.view.bedrock and not K.PLAYER_RE.fullmatch(name):
             return self.view.win.toast(f"“{name}” isn't a Java player name (letters, digits and _, up to 16).")
         if name.lower() not in {p.lower() for p in self.players}:
             self.players.append(name)
@@ -353,7 +380,7 @@ class KitDialog(Adw.Dialog):
                         every=int(self.every.get_value()), unit=UNITS[self.unit.get_selected()][0])
         if self.kit["allow"] == "players" and not self.players:
             return self.view.win.toast("Add the players who may claim it, or choose Everyone.")
-        if self.view.save_kit(self.kit, self.is_new):
+        if self.view.save_kit(self.kit, self.is_new, on_saved=self.close):
             self.close()
 
 
@@ -368,10 +395,19 @@ class KitsView(Gtk.Box):
         self.page = None
         self._seen = None
 
+    @property
+    def bedrock(self):
+        """True if the server shown is a Bedrock server."""
+        return self.ctrl is not None and not self.ctrl.is_java
+
     def lists(self):
-        """The server's own item, enchantment and potion names, or None until they're known."""
-        if not self.ctrl or not self.ctrl.is_java:
+        """The server's own item, enchantment and potion names, or None until they're known. On
+        Bedrock: its enchantments and potions (items are typed: the list the server's files give
+        is too rough to choose from)."""
+        if not self.ctrl:
             return None
+        if self.bedrock:
+            return {"enchantment": sorted(K.BEDROCK_ENCHANTS), "potion": sorted(K.BEDROCK_POTIONS)}
         cmds = self.win.cmd_provider.get(self.ctrl, on_ready=lambda: GLib.idle_add(self._lists_ready))
         return cmds.lists if cmds is not None and cmds.exact else None
 
@@ -405,7 +441,7 @@ class KitsView(Gtk.Box):
 
     def cfg_changed(self):
         """Someone changed this server's settings: redraw if the kits changed."""
-        fp = self.fingerprint() + str(self.ctrl.cfg.get("version") if self.ctrl else "")
+        fp = self.fingerprint() + str(self.ctrl.cfg.get("version") if self.ctrl else "") + self._log_state()
         if fp != self._seen and self.win.get_visible_dialog() is None:
             self.rebuild()
 
@@ -418,23 +454,39 @@ class KitsView(Gtk.Box):
         c = self.ctrl
         if not c:
             return
-        self._seen = self.fingerprint() + str(c.cfg.get("version"))
-        if not c.is_java or _old_version(c.cfg.get("version")):
+        self._seen = self.fingerprint() + str(c.cfg.get("version")) + self._log_state()
+        old = not K.bedrock_supported(c.cfg.get("version")) if self.bedrock else _old_version(c.cfg.get("version"))
+        if old:
             self.remove(self.page)
             self.page = Adw.StatusPage(
-                icon_name="view-grid-symbolic", title="Kits need Java Edition 1.13 or newer",
-                description=("The Bedrock server doesn't show the chat in its console, so the app can't "
-                             "see players asking for a kit." if not c.is_java else
+                icon_name="view-grid-symbolic",
+                title=f"Kits need Bedrock server {'.'.join(map(str, K.BEDROCK_MIN))} or newer" if self.bedrock
+                else "Kits need Java Edition 1.13 or newer",
+                description=("Older Bedrock servers can't add the /kit command. Update the server to use kits."
+                             if self.bedrock else
                              "Minecraft versions before 1.13 write items in a way kits don't support."),
                 vexpand=True)
             self.append(self.page)
             return
+        cmd = K.command(self.bedrock)
         add = Gtk.Button(valign=Gtk.Align.CENTER, child=Adw.ButtonContent(icon_name="list-add-symbolic", label="Add"))
         add.add_css_class("flat")
         add.connect("clicked", lambda *_: KitDialog(self, {"id": K.new_id(), "items": []}, True).present(self.win))
         g = Adw.PreferencesGroup(title="Kits", header_suffix=add, description=(
+            "Players type /kit and a kit's name to get its items, and /kit on its own to see their "
+            "kits. Only they see the answer; the details are written to the console." if self.bedrock else
             "Players type !kit and a kit's name in the chat to get its items, and !kit on its own to "
             "see their kits. Only they see the answer; the details are written to the console."))
+        if self.bedrock:
+            on = self._log_state() == "on"
+            note = Adw.ActionRow(
+                title="Kits use an add-on and the console",
+                subtitle=(f"{K.CONTENT_LOG} is on, so warnings and errors from add-ons also show in the "
+                          "Console tab, sometimes in yellow or red. That's normal." if on else
+                          f"When you save a kit, the app asks to turn on the server setting {K.CONTENT_LOG}: "
+                          "it lets the app see players typing /kit."),
+                subtitle_lines=4, icon_name="dialog-information-symbolic", use_markup=False)
+            g.add(note)
         if (c.props.get("online-mode") or "true").strip().lower() == "false":
             warn = Adw.ActionRow(title="Anyone can use any name on this server",
                                  subtitle="Online mode is off in Settings, so players aren't checked with "
@@ -456,7 +508,7 @@ class KitsView(Gtk.Box):
                     f"for {who}", K.describe_limit(k)]
             if n:
                 bits.append(f"claimed by {n}")
-            title = f"!kit {k['name']}" + (f" — {k['desc']}" if k.get("desc") else "")
+            title = f"{cmd} {k['name']}" + (f" — {k['desc']}" if k.get("desc") else "")
             row = Adw.ActionRow(title=title, subtitle=" · ".join(bits), subtitle_lines=2, use_markup=False)
             row.add_suffix(self._give_button(k))
             row.add_suffix(_flat("document-edit-symbolic", "Change",
@@ -466,7 +518,7 @@ class KitsView(Gtk.Box):
             row.add_suffix(sw)
             g.add(row)
         self.page.add(g)
-        if self.lists() is None:
+        if not self.bedrock and self.lists() is None:
             g2 = Adw.PreferencesGroup()
             note = Gtk.Label(wrap=True, xalign=0, label=(
                 "The list of this version's items is being made (the first time takes a minute). "
@@ -494,25 +546,57 @@ class KitsView(Gtk.Box):
         mb.set_popover(pop)
         return mb
 
+    def _log_state(self):
+        """"on" if a Bedrock server's content log setting is on (it changes what the tab says)."""
+        if not self.bedrock:
+            return ""
+        return "on" if (self.ctrl.props.get(K.CONTENT_LOG) or "").strip().lower() == "true" else "off"
+
     # ---- changes -----------------------------------------------------------
-    def _send(self, kits_list):
-        """Send the whole list to the service. Returns True if it was saved."""
+    def _send(self, kits_list, on_saved=None, on_cancel=None, console_log=False):
+        """Send the whole list to the service. Returns True if it was saved. On Bedrock the
+        service may first want the user's OK to turn on the console setting the kit add-on needs:
+        then this asks, returns False, and calls on_saved() once it's saved (or on_cancel())."""
+        params = {"kits": kits_list}
+        if console_log:
+            params["console_log"] = True
         try:
-            how = self.ctrl.call_sync("kits.set", {"kits": kits_list})
+            how = self.ctrl.call_sync("kits.set", params)
         except client.ServiceError as e:
             self.win.toast(f"Not saved: {e}")
+            return False
+        if how == "confirm":
+            self._confirm_log(kits_list, on_saved, on_cancel)
             return False
         self.win.toast(HOW.get(how, "Saved."))
         return True
 
-    def save_kit(self, kit, is_new):
+    def _confirm_log(self, kits_list, on_saved, on_cancel):
+        """Explain the console setting the Bedrock kit add-on needs, and turn it on if the user agrees."""
+        def answer(r):
+            """The user answered."""
+            if r == "ok" and self._send(kits_list, console_log=True):
+                if on_saved:
+                    on_saved()
+            elif r != "ok" and on_cancel:
+                on_cancel()
+        d = Adw.AlertDialog(heading="Show add-on messages in the console?",
+                            body=CONSOLE_LOG_BODY.format(key=K.CONTENT_LOG))
+        d.add_response("cancel", "Cancel")
+        d.add_response("ok", "Turn On and Save")
+        d.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("ok")
+        d.connect("response", lambda _d, r: answer(r))
+        d.present(self.win.get_visible_dialog() or self.win)
+
+    def save_kit(self, kit, is_new, on_saved=None):
         """Save a kit made or changed in its dialog."""
         kits = copy.deepcopy(self.ctrl.cfg.get("kits") or [])
         if is_new:
             kits.append(kit)
         else:
             kits = [kit if k["id"] == kit["id"] else k for k in kits]
-        return self._send(kits)
+        return self._send(kits, on_saved=on_saved)
 
     def _toggle(self, kit, on):
         """Turn a kit on or off."""
@@ -522,14 +606,19 @@ class KitsView(Gtk.Box):
         for k in kits:
             if k["id"] == kit["id"]:
                 k["enabled"] = on
-        if not self._send(kits):
+        def undo():
+            """Not saved: show the switch as it was."""
             GLib.idle_add(lambda: (self.rebuild(), False)[1])
+        if not self._send(kits, on_cancel=undo):
+            if self.win.get_visible_dialog() is None:
+                undo()
 
     def remove(self, kit, dialog):
         """Remove a kit (after asking)."""
         def go():
             """Asked: remove it."""
-            if self._send([k for k in self.ctrl.cfg.get("kits") or [] if k["id"] != kit["id"]]):
+            if self._send([k for k in self.ctrl.cfg.get("kits") or [] if k["id"] != kit["id"]],
+                          on_saved=dialog.close):
                 dialog.close()
         d = Adw.AlertDialog(heading=f"Remove kit “{kit['name']}”?",
                             body="Players won't be able to claim it any more.")

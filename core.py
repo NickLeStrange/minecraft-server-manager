@@ -919,8 +919,7 @@ class ServerController:
     def _prepare_packs(self):
         """Apply pack choices before the server starts (it reads them only at startup)."""
         try:
-            if self.is_java:
-                self.write_kits()
+            self.write_kits()
             # packs made for another Minecraft version can stop the server starting: turned off
             # (unless the user turned them on anyway)
             for msg in self.packs.turn_off_mismatched():
@@ -944,8 +943,14 @@ class ServerController:
             self.info(f"Packs could not be set up: {e}")
 
     def write_kits(self):
-        """Bring the world's kit data pack up to date with the kits (see kits.py). Returns True
-        if it changed."""
+        """Bring the world's kit data pack (Java) or the server's kit behavior pack (Bedrock) up to
+        date with the kits (see kits.py). Returns True if it changed."""
+        if not self.is_java:
+            had = self.cfg.get("kit_token")
+            changed = kits.write_bedrock(self.directory, self.world_dir(), self.cfg)
+            if self.cfg.get("kit_token") != had:
+                self._save_cfg()
+            return changed
         fmt = (packs.server_formats(self.directory) or {}).get("data")
         return kits.write_pack(self.packs.datapack_dir(), self.cfg.get("kits") or [], fmt)
 
@@ -968,6 +973,12 @@ class ServerController:
 
     def _on_line(self, line):
         """Handle one line of server output: colour it, show it, and look for events in it."""
+        if not self.is_java and "[mcsm-kits " in line:
+            msg = kits.match_bedrock(line, self.cfg.get("kit_token"))
+            if msg is not None:   # the kit script: answered by the app, which logs what happened
+                return self._emit("kit_script", msg)
+        if not self.is_java and kits.RE_SENT.match(line):
+            return
         tag = None
         if "ERROR" in line or "Exception" in line or "FATAL" in line:
             tag = "error"

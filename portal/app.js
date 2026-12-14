@@ -80,7 +80,7 @@ function toast(text, bad) {
 function confirmBox(title, text, yes, danger) {
   return new Promise(resolve => {
     const d = h("dialog", {},
-      h("div", {class: "panel"}, h("h2", {}, title), h("p", {}, text),
+      h("div", {class: "panel"}, h("h2", {}, title), ...[].concat(text).map(t => h("p", {}, t)),
         h("div", {class: "row end"},
           h("button", {class: "btn", onclick: () => { d.close(); resolve(false); }}, "Cancel"),
           h("button", {class: "btn " + (danger ? "danger" : "go"), onclick: () => { d.close(); resolve(true); }}, yes))));
@@ -1102,7 +1102,23 @@ function tabSchedule(body) {
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 const KIT_HOW = {reloaded: "Saved. The server reloaded its data packs, so the kits work now.",
                  later: "Saved. The kits work once the server has started.",
-                 start: "Saved. The kits work from the server's next start.", none: "Saved."};
+                 start: "Saved. The kits work from the server's next start.",
+                 restart: "Saved. Restart the server so the change takes effect.", none: "Saved."};
+
+/** Why a Bedrock server's kits need the content log setting (asked before it's turned on). */
+function kitLogText(key) {
+  return ["On Bedrock, kits work through a small add-on that the app puts on this server. It adds the /kit command for players, and tells the app through the server's console when someone uses it. For that, the app turns on the server setting " + key + ".",
+          "After that, warnings and errors from add-ons also show in the Console tab, sometimes in yellow or red. That's normal and doesn't mean anything is broken. The setting is turned off again if you remove all the kits.",
+          "The server needs a restart before players can use /kit."];
+}
+
+/** True if version a ("1.21.90.3") is older than b ("1.21.90"); unknown versions aren't. */
+function olderThan(a, b) {
+  const x = String(a || "").match(/\d+/g), y = b.split(".").map(Number);
+  if (!x || x.length < 3) return false;
+  for (let i = 0; i < 3; i++) if (+x[i] !== y[i]) return +x[i] < y[i];
+  return false;
+}
 
 /** An id as words: "minecraft:diamond_sword" -> "Diamond Sword". */
 function idLabel(n) {
@@ -1119,12 +1135,16 @@ function kitLimitText(k) {
 async function tabKits(body) {
   const id = view.sid;
   const s = srv();
-  if (s.cfg.type !== "java") {
-    body.replaceChildren(h("p", {class: "hint"}, "Kits are for Java Edition servers: the Bedrock server doesn't show the chat in its console, so the app can't see players asking for a kit."));
+  const bedrock = s.cfg.type === "bedrock";
+  const KB = S.consts.kits.bedrock;
+  if (bedrock && olderThan(s.cfg.version, KB.min)) {
+    body.replaceChildren(h("p", {class: "hint"}, `Kits need Bedrock server ${KB.min} or newer: older ones can't add the /kit command. Update the server to use kits.`));
     return;
   }
   const edit = can("kits", id);
-  const K = S.consts.kits;
+  const K = bedrock ? Object.assign({}, S.consts.kits, {max_levels: KB.max_levels, potion_items: KB.potion_items}) : S.consts.kits;
+  const cmd = bedrock ? "/kit" : "!kit";
+  const logOn = ((s.props.values || {})[KB.content_log] || "").trim().toLowerCase() === "true";
   const kits = JSON.parse(JSON.stringify(s.cfg.kits || []));
   const claims = s.cfg.kit_claims || {};
   const online = s.status.state === "Running" ? (s.status.players || []) : [];
@@ -1133,11 +1153,17 @@ async function tabKits(body) {
     try { s.completion = await call("server.completion", {server: id}); } catch (e) { s.completion = {fallback: true}; }
   }
   if (view.sid !== id || view.tab !== "kits") return;
-  const lists = (s.completion && s.completion.exact && s.completion.lists) || {};
+  const lists = bedrock ? {item: (s.completion && s.completion.lists && s.completion.lists.item) || [],
+                            enchantment: Object.keys(KB.max_levels).sort(), potion: KB.potions}
+    : (s.completion && s.completion.exact && s.completion.lists) || {};
   const datalist = (lid, names) => h("datalist", {id: lid}, (names || []).map(n => h("option", {value: n}, idLabel(n))));
   const box = h("div", {"data-form": "kits", oninput: e => markDirty(e.target), onchange: e => markDirty(e.target)});
   const save = async () => {
-    const r = await act("kits.set", {server: id, kits});
+    let r = await act("kits.set", {server: id, kits});
+    if (r === "confirm") {   // Bedrock: the console setting the kit add-on needs is off
+      if (!await confirmBox("Show add-on messages in the console?", kitLogText(KB.content_log), "Turn On and Save")) return;
+      r = await act("kits.set", {server: id, kits, console_log: true});
+    }
     if (r !== undefined) { box.dataset.dirty = ""; toast(KIT_HOW[r] || "Saved."); refreshServer("cfg"); }
   };
 
@@ -1146,6 +1172,7 @@ async function tabKits(body) {
     const potion = K.potion_items.includes(String(it.item).replace(/^minecraft:/, ""));
     const ench = h("input", {type: "text", class: "short", list: "kit-ench", placeholder: "add an enchantment", "aria-label": "Enchantment", disabled: !edit});
     const lvl = h("input", {type: "number", min: 1, max: K.max_level, value: 1, "aria-label": "Level", disabled: !edit});
+    if (bedrock) ench.addEventListener("change", () => { lvl.max = K.max_levels[ench.value.replace(/^minecraft:/, "")] || 1; });
     ench.addEventListener("change", () => { lvl.value = K.max_levels[ench.value.replace(/^minecraft:/, "")] || 1; });
     return h("div", {class: "card kit-item"},
       h("div", {class: "row"},
@@ -1156,7 +1183,7 @@ async function tabKits(body) {
         edit ? h("button", {class: "btn small danger", "aria-label": "Remove this item", onclick: () => { k.items.splice(i, 1); markDirty(box); redraw(); }}, "✕") : null),
       h("div", {class: "row"},
         h("input", {type: "text", maxlength: 50, value: it.name || "", placeholder: "name shown on the item (optional)", "aria-label": "Item name", disabled: !edit, onchange: e => { it.name = e.target.value; }}),
-        h("label", {class: "inline"}, h("input", {type: "checkbox", checked: !!it.unbreakable, disabled: !edit, onchange: e => { it.unbreakable = e.target.checked; }}), "unbreakable"),
+        bedrock ? null : h("label", {class: "inline"}, h("input", {type: "checkbox", checked: !!it.unbreakable, disabled: !edit, onchange: e => { it.unbreakable = e.target.checked; }}), "unbreakable"),
         potion ? "potion:" : null, potion ? h("input", {type: "text", class: "short", list: "kit-potions", value: it.potion || "", placeholder: "potion type", "aria-label": "Potion type", disabled: !edit, onchange: e => { it.potion = e.target.value.trim().toLowerCase(); }}) : null),
       h("div", {class: "row"},
         it.enchants.map((e, j) => h("span", {class: "pill"}, `${idLabel(e[0])} ${ROMAN[e[1]] || e[1]} `,
@@ -1177,7 +1204,7 @@ async function tabKits(body) {
     card = h("div", {class: "card kit"},
       h("div", {class: "row"},
         h("label", {class: "inline"}, h("input", {type: "checkbox", checked: k.enabled !== false, disabled: !edit, onchange: e => { k.enabled = e.target.checked; }}), "can be claimed"),
-        h("code", {}, "!kit"), h("input", {type: "text", class: "short", maxlength: 32, value: k.name || "", placeholder: "name", "aria-label": "Kit name (what players type)", disabled: !edit, onchange: e => { k.name = e.target.value.trim().toLowerCase(); }}),
+        h("code", {}, cmd), h("input", {type: "text", class: "short", maxlength: 32, value: k.name || "", placeholder: "name", "aria-label": "Kit name (what players type)", disabled: !edit, onchange: e => { k.name = e.target.value.trim().toLowerCase(); }}),
         h("input", {type: "text", maxlength: 100, value: k.desc || "", placeholder: "description (for you)", "aria-label": "Description", disabled: !edit, onchange: e => { k.desc = e.target.value; }})),
       h("div", {class: "row"}, "For",
         h("select", {disabled: !edit, onchange: e => { k.allow = e.target.value; redraw(); }},
@@ -1210,10 +1237,15 @@ async function tabKits(body) {
   draw();
   const offline = (s.props.values || {})["online-mode"] === "false";
   body.replaceChildren(h("div", {},
-    h("p", {class: "hint"}, "Players type ", h("code", {}, "!kit name"), " in the chat to get a kit's items, and ", h("code", {}, "!kit"),
+    bedrock ? h("p", {class: "hint"}, "Players type ", h("code", {}, "/kit name"), " to get a kit's items, and ", h("code", {}, "/kit"),
+      " on its own to see their kits. Only they see the answer; the details are written to the console. On Bedrock, potions and tipped arrows (an arrow with a potion type) can't have a name or enchantments, and there are no unbreakable items.")
+    : h("p", {class: "hint"}, "Players type ", h("code", {}, "!kit name"), " in the chat to get a kit's items, and ", h("code", {}, "!kit"),
       " on its own to see their kits. Only they see the answer; the details are written to the console. Kits need Minecraft 1.13 or newer."),
+    bedrock ? h("p", {class: "hint"}, logOn
+      ? `Kits use a small add-on and the console. ${KB.content_log} is on, so warnings and errors from add-ons also show in the Console tab, sometimes in yellow or red. That's normal.`
+      : `Kits use a small add-on and the console. When you save a kit, you're asked to turn on the server setting ${KB.content_log}: it lets the app see players typing /kit.`) : null,
     offline ? h("div", {class: "banner warn"}, "Online mode is off, so players aren't checked with Minecraft accounts and anyone can use any name: lists of players can't be trusted.") : null,
-    lists.item ? null : h("p", {class: "hint"}, "This version's list of items is being made. Until then, type item ids such as diamond_sword."),
+    lists.item || bedrock ? null : h("p", {class: "hint"}, "This version's list of items is being made. Until then, type item ids such as diamond_sword."),
     datalist("kit-items", lists.item), datalist("kit-ench", lists.enchantment), datalist("kit-potions", lists.potion),
     box,
     edit ? h("div", {class: "row"},
