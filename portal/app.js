@@ -155,6 +155,8 @@ const S = {
   order: [],
   templates: [],
   mem: null,         // [total, used] of the computer
+  net: [],           // the computer's network use: [time, received/s, sent/s, received, sent]
+  publicIp: null,    // this network's internet address, once looked up
   es: null,          // the EventSource
 };
 
@@ -205,6 +207,7 @@ function onEvent(ev) {
       S.version = ev.version || "";
       S.consts = ev.consts;
       S.templates = ev.templates;
+      S.net = ev.net || [];
       S.servers = {};
       S.order = [];
       for (const s of ev.servers) addServer(s);
@@ -266,6 +269,10 @@ function onEvent(ev) {
     }
     case "tick":
       S.mem = ev.mem;
+      if (ev.net && (!S.net.length || ev.net[0] > S.net[S.net.length - 1][0])) {
+        S.net.push(ev.net);
+        if (S.net.length > 155) S.net.shift();
+      }
       for (const [sid, sc] of Object.entries(ev.sched || {})) if (S.servers[sid]) S.servers[sid].sched = sc;
       if (view.sid) updateCountdown();
       if (view.sid && view.tab === "status") refreshServer("tick");
@@ -621,17 +628,127 @@ function playersBox(id) {
 // ---- status -----------------------------------------------------------------
 
 function spark(values, max, cls) {
-  if (values.length < 2) return h("p", {class: "hint"}, "Collecting…");
-  const pts = values.map((v, i) => `${(i / (values.length - 1) * 100).toFixed(2)},${(50 - (v / (max || 1)) * 48).toFixed(2)}`).join(" ");
+  return sparks([[values, ""]], max, cls);
+}
+
+/** Several lines in one small graph: lines = [[values, class], …] (values may be null: skipped). */
+function sparks(lines, max, cls) {
+  const n = Math.max(...lines.map(l => l[0].length));
+  if (n < 2) return h("p", {class: "hint"}, "Collecting…");
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 100 50");
   svg.setAttribute("preserveAspectRatio", "none");
   svg.setAttribute("class", "spark " + (cls || ""));
   svg.setAttribute("role", "img");
-  const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-  pl.setAttribute("points", pts);
-  svg.append(pl);
+  for (const [values, lc] of lines) {
+    const pts = values.map((v, i) => v === null || v === undefined ? null
+      : `${(i / (n - 1) * 100).toFixed(2)},${(50 - (v / (max || 1)) * 48).toFixed(2)}`).filter(Boolean).join(" ");
+    const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    pl.setAttribute("points", pts);
+    if (lc) pl.setAttribute("class", lc);
+    svg.append(pl);
+  }
   return svg;
+}
+
+/** Bytes per second as text (12.5 KB/s), in the units fmtBytes uses. */
+function fmtRate(b) {
+  if (b === null || b === undefined) return "—";
+  for (const u of ["B/s", "KB/s", "MB/s", "GB/s"]) {
+    if (b < 1024 || u === "GB/s") return u === "B/s" || b >= 100 ? `${Math.round(b)} ${u}` : `${b.toFixed(1)} ${u}`;
+    b /= 1024;
+  }
+}
+
+/** A round top for a traffic graph. */
+function rateTop(values) {
+  const peak = Math.max(0, ...values.filter(v => v !== null && v !== undefined)) * 1.2;
+  for (const s of [1, 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000]) if (peak <= s * 1024) return s * 1024;
+  return peak;
+}
+
+/** Copy text to the clipboard (the page must be on HTTPS, or on this computer). */
+async function copyText(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied ${what}: ${text}`);
+  } catch (e) {
+    toast("Your browser didn't allow copying here: select the text and copy it.", true);
+  }
+}
+
+/** What a player types: Java "address:port" ([..] around IPv6); Bedrock the address alone. */
+function joinAddr(host, port, java) {
+  if (!java) return host;
+  return `${host.includes(":") ? `[${host}]` : host}:${port}`;
+}
+
+/** The "How players connect" card: each address with a copy button. */
+function connectCard(s, id) {
+  const java = s.cfg.type === "java";
+  const a = s.addr && s.addr.id === id ? s.addr.a : null;
+  if (!s.addr || s.addr.id !== id || Date.now() - s.addr.t > 60000) {
+    s.addr = {id, t: Date.now(), a};
+    call("server.addresses", {server: id}).then(r => {
+      s.addr = {id, t: Date.now(), a: r};
+      if (view.sid === id && view.tab === "status") tabStatus($("#tab"));
+    }).catch(() => {});
+  }
+  const body = [];
+  const row = (label, shown, copy, what, note) => body.push(h("div", {class: "addr"},
+    h("span", {class: "small"}, label), h("code", {}, shown),
+    copy ? h("button", {class: "btn small", "aria-label": `Copy ${what}`, onclick: () => copyText(copy, what)}, "Copy") : h("span"),
+    note ? h("span", {class: "small note"}, note) : null));
+  if (!a) {
+    body.push(h("p", {class: "hint"}, "Finding the addresses…"));
+  } else {
+    const [proto, port] = a.ports[0];
+    const v6port = java ? port : a.ports[1][1];
+    if (a.lan) row(a.bound ? "On this network (server-ip)" : "On this network", joinAddr(a.lan, port, java), joinAddr(a.lan, port, java), "local address");
+    else body.push(h("p", {class: "hint"}, "This computer isn't connected to a network."));
+    if (!java) row("Port", String(port), String(port), "port", `${proto}; ${v6port} for IPv6`);
+    if (a.host && !a.bound) row("Computer name", joinAddr(a.host, port, java), joinAddr(a.host, port, java), "computer name");
+    if (a.ipv6 && !a.bound) row("IPv6", joinAddr(a.ipv6, v6port, java), joinAddr(a.ipv6, v6port, java), "IPv6 address", java ? null : `port ${v6port}`);
+    if (S.publicIp) row("On the internet", joinAddr(S.publicIp, port, java), joinAddr(S.publicIp, port, java), "internet address");
+    else body.push(h("div", {class: "addr"}, h("span", {class: "small"}, "On the internet"),
+      h("span", {class: "small"}, "Your network's public address (asks api.ipify.org)"),
+      h("button", {class: "btn small", onclick: async ev => {
+        ev.target.disabled = true;
+        try { S.publicIp = (await call("net.public_ip", {})).ip; } catch (e) { toast(e.message || String(e), true); }
+        if (view.sid === id && view.tab === "status") tabStatus($("#tab"));
+      }}, "Look up")));
+    const fw = `sudo ufw allow ${port}/${proto.toLowerCase()}`;
+    body.push(h("p", {class: "small"}, `From outside your network: forward ${proto} port ${port}${java ? "" : ` (and ${v6port} for IPv6)`} on your router to ${a.lan || "this computer"}. If the ufw firewall is on, allow it: `, h("code", {}, fw)));
+  }
+  return h("div", {class: "card wide"}, h("div", {class: "small"}, "How players connect: ",
+    java ? "Multiplayer → Add Server, and paste the address." : "Servers → Add Server: the address, and the port in Port."), body);
+}
+
+/** The server's and the computer's network use. */
+function netCards(s, last) {
+  const java = s.cfg.type === "java";
+  const pts = s.stats.filter(x => x.length > 4);
+  const srvCard = java
+    ? h("div", {class: "card"}, h("div", {class: "small"}, "Server network ", legend()),
+        h("div", {class: "big rates"}, last && last[3] !== null && last[3] !== undefined ? rates(last[3], last[4]) : "—"),
+        h("div", {class: "small"}, last && last[5] !== null && last[5] !== undefined ? `Since it started: ${fmtBytes(last[5])} received, ${fmtBytes(last[6])} sent` : "Players' connections to the server"),
+        sparks([[pts.map(x => x[3]), "rx"], [pts.map(x => x[4]), "tx"]], rateTop(pts.flatMap(x => [x[3], x[4]]))))
+    : h("div", {class: "card"}, h("div", {class: "small"}, "Server network"), h("div", {class: "big"}, "—"),
+        h("div", {class: "small"}, "Not available for Bedrock servers: their connections (UDP) aren't counted one by one. The computer's traffic is shown."));
+  const n = S.net, now = n.length ? n[n.length - 1] : null;
+  const pcCard = h("div", {class: "card"}, h("div", {class: "small"}, "Computer network ", legend()),
+    h("div", {class: "big rates"}, now ? rates(now[1], now[2]) : "—"),
+    h("div", {class: "small"}, now ? `Since the computer started: ${fmtBytes(now[3])} received, ${fmtBytes(now[4])} sent` : "All of this computer's traffic"),
+    sparks([[n.map(x => x[1]), "rx"], [n.map(x => x[2]), "tx"]], rateTop(n.flatMap(x => [x[1], x[2]]))));
+  return [srvCard, pcCard];
+}
+
+function rates(received, sent) {
+  return [h("span", {title: "received"}, `↓${fmtRate(received)}`), " ", h("span", {title: "sent"}, `↑${fmtRate(sent)}`)];
+}
+
+function legend() {
+  return h("span", {class: "legend"}, h("span", {class: "rx"}, "● received"), " ", h("span", {class: "tx"}, "● sent"));
 }
 
 function tabStatus(body) {
@@ -650,7 +767,9 @@ function tabStatus(body) {
       h("div", {class: "small"}, s.cfg.type === "java" ? `Java maximum: ${fmtBytes(memMax)}` : ""), spark(s.stats.map(x => x[2]), Math.max(memMax, ...s.stats.map(x => x[2])), "mem")),
     S.mem ? h("div", {class: "card"}, h("div", {class: "small"}, "Computer's memory in use"), h("div", {class: "big"}, `${fmtBytes(S.mem[1])}`),
       h("div", {class: "small"}, `of ${fmtBytes(S.mem[0])}`)) : null,
-    h("div", {class: "card", id: "world"}, h("div", {class: "small"}, "World size"), h("div", {class: "big"}, "…"))));
+    netCards(s, last),
+    h("div", {class: "card", id: "world"}, h("div", {class: "small"}, "World size"), h("div", {class: "big"}, "…")),
+    connectCard(s, id)));
   if (!s.worldSize || Date.now() - s.worldSize.t > 60000) {
     call("server.world_size", {server: id}).then(w => { s.worldSize = {t: Date.now(), w}; showWorld(); }).catch(() => {});
   } else showWorld();

@@ -34,6 +34,7 @@ CommandBar (the command box), SettingsView, PacksView, the resource graphs (Grap
 ResourcePanel), MainWindow and App.
 """
 
+import collections
 import os
 import re
 import shutil
@@ -50,6 +51,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa
 
 import client  # noqa: E402
 import completion  # noqa: E402
+import connect_ui  # noqa: E402
 import core  # noqa: E402
 import kits_ui  # noqa: E402
 import packs  # noqa: E402
@@ -60,9 +62,9 @@ import restore_ui  # noqa: E402
 import schedule  # noqa: E402
 import schedule_ui  # noqa: E402
 import tray  # noqa: E402
+import netinfo  # noqa: E402
 import version  # noqa: E402
 from core import State, ui  # noqa: E402
-from packs import lan_ip  # noqa: E402
 
 APP_ID = "io.github.McServerManager"
 APP_NAME = "Overworldly"
@@ -1936,6 +1938,10 @@ class PacksView(Gtk.Box):
 
 CPU_COLOR = (0.21, 0.52, 0.89)     # blue
 MEM_COLOR = (0.18, 0.76, 0.49)     # green
+IN_COLOR = (0.90, 0.47, 0.13)      # orange: received
+OUT_COLOR = (0.57, 0.33, 0.80)     # purple: sent
+RATE_STEPS = [n * 1024 for n in (1, 10, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000,
+                                 100000, 250000, 1000000)]
 GiB = 1024 ** 3
 
 
@@ -1971,14 +1977,16 @@ class Graph(Gtk.Widget):
         self.points = []      # [(monotonic time, value)]
         self.top = 1          # value at the top of the graph
         self.limit = None     # dashed line (Java maximum memory)
+        self.more = []        # other lines: [(color, points)]
 
-    def set_data(self, points, top, limit=None):
+    def set_data(self, points, top, limit=None, more=()):
         """Show new samples and redraw.
 
         points: [(time.monotonic(), value)]; top: the value at the top of the graph; limit: draw
-        a dashed line at this value (Java's maximum memory), or None.
+        a dashed line at this value (Java's maximum memory), or None; more: other lines to draw
+        over the first, [(color, points)].
         """
-        self.points, self.top, self.limit = points, max(top, 1e-9), limit
+        self.points, self.top, self.limit, self.more = points, max(top, 1e-9), limit, list(more)
         self.queue_draw()
 
     def do_snapshot(self, sn):
@@ -2003,37 +2011,39 @@ class Graph(Gtk.Widget):
 
         now = time.monotonic()
         span = core.STATS_SECONDS
-        runs, run, last_t = [], [], None   # a gap (server stopped) breaks the line
-        for t, v in self.points:
-            if now - t > span + core.STATS_INTERVAL:
-                continue
-            if last_t is not None and t - last_t > core.STATS_INTERVAL * 3:
-                runs.append(run)
-                run = []
-            run.append((w - (now - t) / span * w, y(v)))
-            last_t = t
-        runs.append(run)
         line = Gsk.Stroke.new(1.6)
         line.set_line_join(Gsk.LineJoin.ROUND)
-        for run in runs:
-            if not run:
-                continue
-            if len(run) == 1:
-                x, yy = run[0]
-                sn.append_color(_rgba(self.color), _rect(x - 1.5, yy - 1.5, 3, 3))
-                continue
-            area = Gsk.PathBuilder.new()
-            area.move_to(run[0][0], h)
-            for x, yy in run:
-                area.line_to(x, yy)
-            area.line_to(run[-1][0], h)
-            area.close()
-            sn.append_fill(area.to_path(), Gsk.FillRule.WINDING, _rgba(self.color, 0.22))
-            path = Gsk.PathBuilder.new()
-            path.move_to(*run[0])
-            for x, yy in run[1:]:
-                path.line_to(x, yy)
-            sn.append_stroke(path.to_path(), line, _rgba(self.color))
+        fill = 0.22 if not self.more else 0.12
+        for color, points in [(self.color, self.points)] + self.more:
+            runs, run, last_t = [], [], None   # a gap (server stopped) breaks the line
+            for t, v in points:
+                if now - t > span + core.STATS_INTERVAL or v is None:
+                    continue
+                if last_t is not None and t - last_t > core.STATS_INTERVAL * 3:
+                    runs.append(run)
+                    run = []
+                run.append((w - (now - t) / span * w, y(v)))
+                last_t = t
+            runs.append(run)
+            for run in runs:
+                if not run:
+                    continue
+                if len(run) == 1:
+                    x, yy = run[0]
+                    sn.append_color(_rgba(color), _rect(x - 1.5, yy - 1.5, 3, 3))
+                    continue
+                area = Gsk.PathBuilder.new()
+                area.move_to(run[0][0], h)
+                for x, yy in run:
+                    area.line_to(x, yy)
+                area.line_to(run[-1][0], h)
+                area.close()
+                sn.append_fill(area.to_path(), Gsk.FillRule.WINDING, _rgba(color, fill))
+                path = Gsk.PathBuilder.new()
+                path.move_to(*run[0])
+                for x, yy in run[1:]:
+                    path.line_to(x, yy)
+                sn.append_stroke(path.to_path(), line, _rgba(color))
         if self.limit:
             ly = round(y(self.limit)) + 0.5
             dash = Gsk.Stroke.new(1)
@@ -2086,7 +2096,7 @@ class MemoryBar(Gtk.Widget):
 
 
 class ResourcePanel(Gtk.ScrolledWindow):
-    """CPU, memory and world size of the selected server, beside the console."""
+    """CPU, memory, network use and world size of the selected server, beside the console."""
 
     def __init__(self):
         """Build the CPU, memory and world size sections."""
@@ -2120,6 +2130,29 @@ class ResourcePanel(Gtk.ScrolledWindow):
         sys_box.set_tooltip_text("All of this computer's memory. Green: this server. Grey: everything else "
                                  "(other programs and servers). Empty: free.")
 
+        self.net_val, self.net_sub, self.net_box = self._section(box, "Server network", "")
+        self.net_graph = Graph(IN_COLOR, netinfo.fmt_rate)
+        self.net_box.insert_child_after(self.net_graph, self.net_box.get_first_child())
+
+        self.pc_val, self.pc_sub, pc_box = self._section(box, "Computer network", "")
+        self.pc_graph = Graph(IN_COLOR, netinfo.fmt_rate)
+        pc_box.insert_child_after(self.pc_graph, pc_box.get_first_child())
+        pc_box.set_tooltip_text("Everything this computer receives and sends through its network "
+                                "connections (Wi-Fi, Ethernet): the servers, but also other programs.")
+        legend = Gtk.Box(spacing=12)
+        for color, text in ((IN_COLOR, "Received"), (OUT_COLOR, "Sent")):
+            dot = Gtk.Label(use_markup=True, label='<span foreground="#%02x%02x%02x">●</span>'
+                            % tuple(round(v * 255) for v in color))
+            dot.add_css_class("caption")
+            lab = Gtk.Label(label=text)
+            lab.add_css_class("caption")
+            lab.add_css_class("dim-label")
+            item = Gtk.Box(spacing=4)
+            item.append(dot)
+            item.append(lab)
+            legend.append(item)
+        box.insert_child_after(legend, self.net_box.get_prev_sibling())
+
         self.size_lbl, self.size_sub, self.size_box = self._section(box, "World size", "")
         self.set_child(box)
 
@@ -2143,8 +2176,10 @@ class ResourcePanel(Gtk.ScrolledWindow):
         parent.append(sec)
         return val, s, sec
 
-    def update(self, ctrl):
-        """Show a server's statistics (ctrl.stats, sampled by the service and sent to the window).
+    def update(self, ctrl, net=()):
+        """Show a server's statistics (ctrl.stats, sampled by the service and sent to the window)
+        and the computer's network use (net: the service's samples, (time, received/s, sent/s,
+        received, sent)).
 
         When the server isn't running the values show "—" but the graphs keep their history.
         """
@@ -2188,6 +2223,42 @@ class ResourcePanel(Gtk.ScrolledWindow):
                               f"{core.fmt_bytes(max(used - server, 0))}" if last else
                               "In use by all programs. Start the server to see its share.")
 
+        if ctrl.is_java:
+            self.net_graph.set_visible(True)
+            pts = [p for p in window if len(p) > 4]
+            peak = max((v for p in pts for v in p[3:5] if v is not None), default=0)
+            self.net_graph.set_data([(p[0], p[3]) for p in pts], _nice_ceiling(peak * 1.2, RATE_STEPS),
+                                    more=[(OUT_COLOR, [(p[0], p[4]) for p in pts])])
+            has = last and len(last) > 4 and last[3] is not None
+            self.net_val.set_text(rates_text(last[3], last[4]) if has else "—")
+            self.net_sub.set_text(
+                f"Since it started: {core.fmt_bytes(last[5])} received, {core.fmt_bytes(last[6])} sent"
+                if last and len(last) > 6 and last[5] is not None else "Players' connections to the server")
+            self.net_box.set_tooltip_text(
+                "What the server receives from and sends to players, measured on its game connections "
+                "(the last bytes of a very short connection, such as a server-list ping, may be missed).")
+        else:
+            self.net_graph.set_visible(False)
+            self.net_val.set_text("—")
+            self.net_sub.set_text("Not available for Bedrock servers: their connections (UDP) aren't "
+                                  "counted one by one. The computer's traffic is below.")
+            self.net_box.set_tooltip_text(None)
+
+        now = time.monotonic()
+        net = [p for p in net if now - p[0] <= core.STATS_SECONDS + core.STATS_INTERVAL]
+        peak = max((max(p[1], p[2]) for p in net), default=0)
+        self.pc_graph.set_data([(p[0], p[1]) for p in net], _nice_ceiling(peak * 1.2, RATE_STEPS),
+                               more=[(OUT_COLOR, [(p[0], p[2]) for p in net])])
+        fresh = net and now - net[-1][0] < core.STATS_INTERVAL * 3
+        self.pc_val.set_text(rates_text(net[-1][1], net[-1][2]) if fresh else "—")
+        self.pc_sub.set_text(f"Since the computer started: {core.fmt_bytes(net[-1][3])} received, "
+                             f"{core.fmt_bytes(net[-1][4])} sent" if fresh else "All of this computer's traffic")
+
+
+def rates_text(received, sent):
+    """Received and sent per second, short: "↓ 1.2 KB/s ↑ 300 B/s"."""
+    return f"↓ {netinfo.fmt_rate(received)}  ↑ {netinfo.fmt_rate(sent)}"
+
 
 # --------------------------------------------------------------------------
 # Main window
@@ -2217,6 +2288,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.cfg.data["templates"] = hello["templates"]
         self.servers_dir = hello["servers_dir"]   # where new servers go
         self.spool = hello.get("spool")          # the system service's incoming folder (or None)
+        self.net = collections.deque((tuple(x) for x in hello.get("net") or ()),
+                                     maxlen=core.STATS_SECONDS // core.STATS_INTERVAL + 5)
         self._switching = False                  # True while remote access is being set up or removed
         self.scheduler = client.RemoteScheduler()
         self.ctrls = {}       # id -> client.RemoteController
@@ -2439,7 +2512,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.autoscroll.set_margin_top(0)
         self.panel_btn = Gtk.ToggleButton(icon_name="sidebar-show-right-symbolic",
                                           active=self.cfg.data.get("resources_panel", True),
-                                          tooltip_text="Show or hide server resources (CPU, memory, world size)")
+                                          tooltip_text="Show or hide server resources (CPU, memory, network, world size)")
         self.panel_btn.add_css_class("osd")
         self.panel_btn.connect("toggled", self._on_panel_toggled)
         corner = Gtk.Box(spacing=6, halign=Gtk.Align.END, valign=Gtk.Align.START, margin_top=8, margin_end=18)
@@ -2473,12 +2546,8 @@ class MainWindow(Adw.ApplicationWindow):
         page.add(self.players_group)
         self._player_rows = []
 
-        tip = Adw.PreferencesGroup(title="Connecting")
-        self.connect_row = Adw.ActionRow(title="How players connect")
-        self.connect_row.set_use_markup(False)
-        self.connect_row.set_subtitle_selectable(True)
-        tip.add(self.connect_row)
-        page.add(tip)
+        self.connect_group = connect_ui.ConnectGroup(self)
+        page.add(self.connect_group)
         return page
 
     # ---- server list -----------------------------------------------------
@@ -2734,6 +2803,9 @@ class MainWindow(Adw.ApplicationWindow):
         elif kind == "stats" and c:
             c.on_stats(ev["sample"])
         elif kind == "tick":
+            n = ev.get("net")
+            if n and (not self.net or n[0] > self.net[-1][0]):
+                self.net.append(tuple(n))
             for sid, sched in ev["sched"].items():
                 if sid in self.ctrls:
                     self.ctrls[sid].on_sched(sched)
@@ -2899,7 +2971,7 @@ class MainWindow(Adw.ApplicationWindow):
     def refresh_resources(self):
         """Update the resources panel, if it's showing."""
         if self.ctrl and self.get_visible() and self._panel_shown:
-            self.resources.update(self.ctrl)
+            self.resources.update(self.ctrl, self.net)
 
     def _on_panel_toggled(self, btn):
         """The panel button was toggled: remember it and show/hide the panel."""
@@ -3020,11 +3092,7 @@ class MainWindow(Adw.ApplicationWindow):
                 r.add_suffix(b)
             self.players_group.add(r)
             self._player_rows.append(r)
-        proto = "TCP" if c.is_java else "UDP"
-        self.connect_row.set_subtitle(
-            f"On this network: connect to {lan_ip()} port {c.port()}. "
-            f"For players outside your network, forward {proto} port {c.port()} on your router. "
-            f"If the ufw firewall is enabled: sudo ufw allow {c.port()}/{proto.lower()}")
+        self.connect_group.refresh(c)
 
     def refresh_java_banner(self, recheck=False):
         """Show the "Install Java" banner if a Java server needs a newer Java (the service looks

@@ -67,7 +67,7 @@ A friendly desktop app, plus a web portal for looking after your servers from an
     <td width="50%"><img src=".github/screenshots/portal-packs.png" alt="Portal packs page with a version warning and tick boxes"><br><sub><b>Packs:</b> warnings for packs made for another version, and tick boxes to remove several at once.</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/screenshots/portal-status.png" alt="Portal status page with CPU and memory graphs"><br><sub><b>Status:</b> uptime, players, CPU, memory and world size.</sub></td>
+    <td><img src=".github/screenshots/portal-status.png" alt="Portal status page with CPU, memory and network graphs, and the server's addresses"><br><sub><b>Status:</b> uptime, players, CPU, memory, network traffic, world size, and the addresses players connect to, with copy buttons.</sub></td>
     <td><img src=".github/screenshots/portal-user.png" alt="Portal user page with permission tick boxes"><br><sub><b>Users:</b> choose exactly what each person may do.</sub></td>
   </tr>
 </table>
@@ -194,9 +194,16 @@ cd ../wiki && git add -A && git commit -m "Update from the user guide" && git pu
   on its own (at most 3 times in 10 minutes). You can turn this off.
 - **Server resources:** a panel beside the console with graphs of the last 5 minutes of the
   server's CPU use (share of the whole computer) and memory (with the Java maximum memory
-  setting marked), the computer's memory split into this server and everything else, and the
-  size of the active world. Read from /proc every 2 seconds, kept per server. It can be hidden,
-  and hides itself in narrow windows.
+  setting marked), the computer's memory split into this server and everything else, network
+  traffic (received and sent) of the server and of the whole computer, and the size of the
+  active world. Read from /proc every 2 seconds, kept per server. A Java server's traffic is
+  counted on its game connections (the kernel's per-connection counts, through sock_diag,
+  without extra rights); Bedrock's (UDP) can't be counted per server without root, so only
+  the computer's is shown. It can be hidden, and hides itself in narrow windows.
+- **How players connect:** the server's address on your network, the computer's name
+  (`name.local`), its IPv6 address and, when you click Look Up, your internet address (from
+  api.ipify.org, only then), each with a copy button, plus the port and what to forward on
+  your router. The same is on the portal's Status page.
 - **Servers keep running when the window closes:** the servers run in a background service
   (started by the app when needed, one per user). Closing the app while servers run asks
   whether to keep them running or stop them safely. Opening the app again shows them as they
@@ -388,7 +395,7 @@ the docstring at the top of each file.
 | `tools/hooks/` | The pre-commit hook that makes sure every commit raises the version. |
 | `tools/apply-rulesets.sh` | Switches on the repository's protection rules from `.github/rulesets`. |
 | `tools/build-wiki.py` | Builds the GitHub wiki's pages from the user guide (`docs/index.html`). |
-| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_names.py`: set-ups made under earlier names keep working, and earlier names are gone everywhere else. `test_packaging.py`: the AppStream metainfo, update information and release checks meet the AppImage catalogue's rules. `test_kits.py`: kits are checked, their items written right for each Minecraft version, the data pack (Java) and the add-on (Bedrock) kept up to date, the console setting asked for, and only real requests answered. `test_playtime.py`: play times worked out (past midnight, joined), the server started, warned, counted down and stopped or players kicked on time, and portal users kept from starting it outside play time. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
+| `tests/` | `test_parity.py`: every action the app has must be usable from the portal. `test_pack_versions.py`: packs made for another Minecraft version are found and switched off. `test_security.py`: the security protections, against a real portal on a temporary socket (sign-in, cookies, other sites, limits, permissions, hidden secrets, uploads, pack archives, the certificate copy, passwords, authenticator codes, the activity log). `test_icon.py`: the icon copies match. `test_version.py`: the version and changelog agree, and the hook refuses commits that don't raise the version. `test_license.py`: the license is in every file, shipped with the app, and shown in the app and the portal. `test_wiki.py`: the wiki builder turns every section of the guide into a page, with working links and pictures. `test_community.py`: the code of conduct, contributing guide, issue forms and pull request template are in place and linked. `test_names.py`: set-ups made under earlier names keep working, and earlier names are gone everywhere else. `test_packaging.py`: the AppStream metainfo, update information and release checks meet the AppImage catalogue's rules. `test_kits.py`: kits are checked, their items written right for each Minecraft version, the data pack (Java) and the add-on (Bedrock) kept up to date, the console setting asked for, and only real requests answered. `test_playtime.py`: play times worked out (past midnight, joined), the server started, warned, counted down and stopped or players kicked on time, and portal users kept from starting it outside play time. `test_netinfo.py`: the addresses and ports found, the computer's traffic read from its network cards, and a Java server's traffic counted on its connections, closed ones included. `test_widgets.py`: the window's widgets don't hide GTK's own methods by accident. Run `MCSM_USER_SERVICE=1 python3 -m unittest discover tests`. |
 | `users_ui.py` | Portal users and the activity log, in the "Remote Access" dialog. |
 | `users.py` | Portal users: password hashes, authenticator apps, lock-outs, what each user may do, and the activity log. No widgets. |
 | `totp.py` | Authenticator app codes (RFC 6238). |
@@ -402,6 +409,8 @@ the docstring at the top of each file.
 | `kits_ui.py` | The Kits tab and its kit and item dialogs. |
 | `playtime.py` | Play time: checking play times, working out when play time is, and the words for it. No widgets. |
 | `playtime_ui.py` | The Play Time tab and its play time dialog. |
+| `netinfo.py` | The network: the addresses players connect to, the computer's traffic, and a Java server's traffic counted on its connections (sock_diag). No widgets. |
+| `connect_ui.py` | "How players connect" on the Players tab: the addresses and ports, with copy buttons. |
 | `restore_ui.py` | The "Restore a Backup" dialog. |
 | `tray.py` | The system tray icon (StatusNotifierItem over D-Bus). |
 | `docs/` | The user guide (`index.html`) and its screenshots. |

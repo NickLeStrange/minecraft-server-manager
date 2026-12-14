@@ -895,8 +895,11 @@ class ServerController:
         self.stop()
 
     # ---- resource use ------------------------------------------------------
-    def sample_stats(self):
-        """Record CPU and memory use now (called every STATS_INTERVAL seconds)."""
+    def sample_stats(self, net=None):
+        """Record CPU and memory use now (called every STATS_INTERVAL seconds). net: the server's
+        network use (received/s, sent/s, received, sent), or None if it isn't known.
+
+        A sample is (time.monotonic(), CPU %, memory, received/s, sent/s, received, sent)."""
         proc = self.proc
         if proc is None or proc.poll() is not None:
             self._cpu_last = None
@@ -907,7 +910,7 @@ class ServerController:
         if not last or last[2] != proc.pid or now <= last[0]:
             return None  # need two readings to work out CPU use
         cpu = (ticks - last[1]) / _CLK_TCK / (now - last[0]) / CPU_COUNT * 100
-        sample = (now, max(0.0, min(cpu, 100.0)), rss)
+        sample = (now, max(0.0, min(cpu, 100.0)), rss) + tuple(net or (None,) * 4)
         self.stats.append(sample)
         return sample
 

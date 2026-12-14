@@ -299,7 +299,7 @@ class KitDialog(Adw.Dialog):
                 g.add(reset)
             rm = Gtk.Button(label="Remove This Kit", halign=Gtk.Align.CENTER, margin_top=6)
             rm.add_css_class("destructive-action")
-            rm.connect("clicked", lambda *_: view.remove(kit, self))
+            rm.connect("clicked", lambda *_: view.remove_kit(kit, self))
             g.add(rm)
             page.add(g)
         self._draw_players()
@@ -613,7 +613,7 @@ class KitsView(Gtk.Box):
             if self.win.get_visible_dialog() is None:
                 undo()
 
-    def remove(self, kit, dialog):
+    def remove_kit(self, kit, dialog):
         """Remove a kit (after asking)."""
         def go():
             """Asked: remove it."""

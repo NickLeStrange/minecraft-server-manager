@@ -19,6 +19,7 @@ Actions return JSON-friendly values. Jobs (downloads, backups, restores…) answ
 finish, and can report progress on the way.
 """
 
+import collections
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from gi.repository import GLib
 import completion
 import core
 import kits as K
+import netinfo
 import packs
 import playtime as PT
 import schedule as S
@@ -73,6 +75,7 @@ PERMS = {
 USERS_VIEW = "users.view"
 # Not written to the activity log: they only look things up
 NO_AUDIT = {"versions.java", "versions.bedrock", "backups.inspect", "server.note"}
+PUBLIC_IP_KEEP = 600      # seconds the public address is remembered
 QUIET_PERMS = {"view", USERS_VIEW, "audit"}
 # Things only the desktop app's owner may do: they reach outside the servers' own folders (any
 # folder on the computer, a Java program of their choice, writing to the console as the app).
@@ -450,6 +453,12 @@ class Host:
         self._bedrock_links = {}   # "release"/"preview" -> download link (from versions.bedrock)
         self._scans = {}           # (server id, backup file) -> (file mtime, inspect result)
         self._completion_running = set()
+        self._tcp = netinfo.TcpCounter()   # bytes on Java servers' game connections
+        self._net_rate = netinfo.Rate()    # the computer's traffic
+        self._srv_rate = {}                # server id -> netinfo.Rate
+        self._srv_base = {}                # server id -> (process id, received, sent) when it started
+        self.net = collections.deque(maxlen=core.STATS_SECONDS // core.STATS_INTERVAL + 5)
+        self._public = None                # (time.monotonic(), public address)
         portal = os.path.join(core.CONFIG_DIR, "portal")
         self.users = U.UserStore(portal) if SYSTEM else None
         self.audit = U.AuditLog(portal) if SYSTEM else None
@@ -590,16 +599,46 @@ class Host:
     def _tick(self):
         """Every second: the computer's memory and each server's restart countdown."""
         self.emit({"ev": "tick", "mem": list(core.system_memory()),
+                   "net": list(self.net[-1]) if self.net else None,
                    "sched": {sid: self.sched(c) for sid, c in self.ctrls.items()}})
         return True
 
     def _sample_stats(self):
-        """Every few seconds: each server's CPU and memory use, for the graphs."""
+        """Every few seconds: each server's CPU, memory and network use, and the computer's network
+        use, for the graphs."""
+        now = time.monotonic()
+        total = netinfo.computer_traffic()
+        rate = self._net_rate.update(now, *total) if total else None
+        if rate:
+            self.net.append((now, rate[0], rate[1], total[0], total[1]))
+        ports = {}
+        for c in self.ctrls.values():
+            if c.is_java and c.proc is not None and str(c.port()).isdigit():
+                ports[int(c.port())] = c
+        counts = self._tcp.sample(ports) if ports else {}
         for sid, c in self.ctrls.items():
-            s = c.sample_stats()
+            s = c.sample_stats(self._server_net(sid, c, now, counts))
             if s:
                 self.emit({"ev": "stats", "id": sid, "sample": list(s)})
         return True
+
+    def _server_net(self, sid, c, now, counts):
+        """A Java server's network use: (received/s, sent/s, received, sent since it started), the
+        rates None until there are two readings. None for Bedrock (UDP isn't counted per server)
+        and when the server isn't running. counts: {port: (received, sent)} from TcpCounter."""
+        proc = c.proc
+        port = c.port()
+        if not c.is_java or proc is None or not str(port).isdigit():
+            self._srv_rate.pop(sid, None)
+            self._srv_base.pop(sid, None)
+            return None
+        received, sent = counts.get(int(port), (0, 0))
+        base = self._srv_base.get(sid)
+        if not base or base[0] != proc.pid:
+            base = self._srv_base[sid] = (proc.pid, received, sent)
+            self._srv_rate[sid] = netinfo.Rate()
+        r = self._srv_rate[sid].update(now, received, sent) or (None, None)
+        return (r[0], r[1], received - base[1], sent - base[2])
 
     def _watch_props(self):
         """Every 2 seconds: notice server.properties changed by the server or by hand."""
@@ -772,7 +811,28 @@ class Host:
                 "templates": self.cfg.data["templates"],
                 "perms": sorted(ctx.session.perms), "user": ctx.session.name,
                 "servers_dir": core.DEFAULT_SERVERS_DIR if local else None, "system": SYSTEM,
-                "spool": SPOOL if local else None, "consts": CONSTS, "version": version.VERSION}
+                "spool": SPOOL if local else None, "consts": CONSTS, "version": version.VERSION,
+                "net": [list(x) for x in self.net]}
+
+    @action("net.public_ip", "view", server=False, job=True)
+    def _public_ip(self, _c, p, ctx):
+        """This network's public (internet) address, looked up on api.ipify.org only when asked,
+        and remembered for a while so it isn't asked again and again."""
+        if self._public and time.monotonic() - self._public[0] < PUBLIC_IP_KEEP and not _bool(p, "again", False):
+            return {"ip": self._public[1]}
+
+        def look_up(_p):
+            """Ask api.ipify.org (in the worker thread)."""
+            try:
+                return netinfo.public_ip()
+            except OSError as e:
+                raise ActionError(f"Could not find the public address: {e}")
+
+        def got(ip):
+            """Remember it."""
+            self._public = (time.monotonic(), ip)
+            return {"ip": ip}
+        self._job(ctx, look_up, got)
 
     @action("versions.java", "create", server=False, job=True)
     def _versions_java(self, _c, _p, ctx):
@@ -1024,6 +1084,11 @@ class Host:
         local = ctx.session.can(LOCAL)
         self._job(ctx, lambda _p: {"exists": os.path.isdir(world), "size": core.folder_size(world),
                                    "path": world if local else None, "name": os.path.basename(world)})
+
+    @action("server.addresses", "view")
+    def _addresses(self, c, _p, _ctx):
+        """The addresses and ports players connect to (see netinfo.addresses)."""
+        return netinfo.addresses(c.cfg["type"], c.props.values)
 
     @action("server.snapshot", "view")
     def _snapshot(self, c, _p, ctx):

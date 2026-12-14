@@ -362,12 +362,14 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
       <div class="callout note"><b class="t">Good to know</b>On Ubuntu, tray icons come from the <b>Ubuntu AppIndicators</b> extension, which is on by default. If it's off, the app tells you, and you can turn it on in the <b>Extensions</b> app. Keyboard shortcuts that minimize windows (like <kbd>Super</kbd>+<kbd>H</kbd>) still minimize the app normally, so use the window's own minimize button to send it to the tray.</div>
 
       <h3>Server resources: how hard is your computer working?</h3>
-      <p>Next to the Console is the <b>Server resources</b> panel. The graphs scroll sideways like a heart monitor: the newest moment is on the right, and they show the last 5 minutes.</p>
+      <p>Next to the Console is the <b>Server resources</b> panel (in the web portal: the <b>Status</b> page). The graphs scroll sideways like a heart monitor: the newest moment is on the right, and they show the last 5 minutes.</p>
       <table>
         <tr><th>What you see</th><th>What it means</th></tr>
         <tr><td><b>CPU</b> <span style="color:#3584e4">(blue graph)</span></td><td>How busy the server keeps your computer's processor, as a share of the <i>whole</i> computer. A few percent is normal. Short spikes happen when players explore new land or lots of things happen at once.</td></tr>
         <tr><td><b>Server memory</b> <span style="color:#2ec27e">(green graph)</span></td><td>How much memory (RAM) this server is using. On Java servers, the dashed line is your <b>Maximum memory</b> setting.</td></tr>
         <tr><td><b>Computer memory</b></td><td>All of your computer's memory. <span style="color:#2ec27e">Green</span> is this server, grey is everything else (other apps and servers), and the empty part is free.</td></tr>
+        <tr><td><b>Server network</b> <span style="color:#e6781f">(orange: received)</span> <span style="color:#9155cc">(purple: sent)</span></td><td>How much the server receives from players and sends to them each second, and in all since it started. Sending is usually more than receiving, because the server sends the world to players. <span class="chip bedrock">Bedrock</span> Not available: Bedrock players connect over UDP, which your computer doesn't count server by server.</td></tr>
+        <tr><td><b>Computer network</b></td><td>Everything your computer receives and sends through its network connections (Wi-Fi, Ethernet): the servers, but also other programs, such as downloads, updates and video.</td></tr>
         <tr><td><b>World size</b></td><td>How much disk space the world in use takes up. It keeps growing as players explore, and switches from KiB to MiB to GiB (1 GiB is 1024 MiB). Hover over it to see the world's folder.</td></tr>
       </table>
       <div class="callout note"><b class="t">Java memory climbs, and that's OK</b>A Java server grabs memory as it needs it, and then <b>keeps</b> it instead of giving it back. So its green line usually creeps up toward the dashed line and stays there, even if nobody is playing. That's normal, not a problem. If the <b>Computer memory</b> bar is nearly full, lower <b>Maximum memory</b> in the Settings tab or close other programs.</div>
@@ -396,27 +398,34 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
       <p>Emoji can't be sent to the server, so the command box doesn't offer them.</p>
 
       <h3>Players</h3>
-      <figure><img src="img/players.png" alt="The Players tab"><figcaption>The Players tab: see who's online, and make someone an operator (admin), kick them or ban them.</figcaption></figure>
+      <figure><img src="img/players.png" alt="The Players tab"><figcaption>The Players tab: see who's online, and make someone an operator (admin), kick them or ban them. Below: the addresses players connect to, with copy buttons (see <a href="#friends">Letting friends join</a>).</figcaption></figure>
       <p><b>Op</b> makes a player an <b>operator</b> (admin), so they can use commands in the game. Only give this to people you trust!</p>
     </section>
 
     <!-- ============================================================ -->
     <section class="panel" id="friends" data-title="🤝 Letting friends join">
       <h2><span class="emo">🤝</span> Letting friends join</h2>
-      <p>The <b>Players</b> tab shows, under <b>How players connect</b>, the address to use on your network.</p>
+      <p>The <b>Players</b> tab shows, under <b>How players connect</b>, the server's addresses and port. Each has a <b>copy button</b>, so you can paste it into a message to your friends. In the web portal, they're on the <b>Status</b> page.</p>
+      <table>
+        <tr><th>Address</th><th>Who uses it</th></tr>
+        <tr><td><b>On this network</b></td><td>Players on the same Wi-Fi or network, like <code>192.168.1.20</code>.</td></tr>
+        <tr><td><b>Computer name</b></td><td>The same players, by your computer's name, like <code>minecraft-pc.local</code>. It keeps working if the computer's address changes, but some devices (often consoles) don't understand these names: then use the address above.</td></tr>
+        <tr><td><b>IPv6</b></td><td>Shown if your internet has IPv6. Players whose internet has IPv6 too can use it from anywhere, if your router lets the port through.</td></tr>
+        <tr><td><b>On the internet</b></td><td>Players somewhere else (see below). Click <b>Look Up</b> to find it: the app asks the free service api.ipify.org, and only when you click.</td></tr>
+      </table>
       <h3>Friends on the same Wi-Fi or network</h3>
       <div class="cols">
-        <div class="ed java"><p><span class="chip java">Java</span> In the game: <b>Multiplayer → Add Server</b>. For the address, type the IP shown in the Players tab, like <code>192.168.1.20</code>. If you changed the port from 25565, add it after a colon: <code>192.168.1.20:25566</code>.</p></div>
-        <div class="ed bedrock"><p><span class="chip bedrock">Bedrock</span> In the game: <b>Play → Servers → Add Server</b>. Type the IP shown in the Players tab, and port <code>19132</code> (or the one you set). The server may also appear on its own under <b>Friends → LAN Games</b>.</p></div>
+        <div class="ed java"><p><span class="chip java">Java</span> In the game: <b>Multiplayer → Add Server</b>. Paste the address from the Players tab, like <code>192.168.1.20:25565</code>. The number after the colon is the port.</p></div>
+        <div class="ed bedrock"><p><span class="chip bedrock">Bedrock</span> In the game: <b>Play → Servers → Add Server</b>. Paste the address from the Players tab, like <code>192.168.1.20</code>, and the port, <code>19132</code> (or the one you set). The server may also appear on its own under <b>Friends → LAN Games</b>.</p></div>
       </div>
       <h3>Friends somewhere else (over the internet)</h3>
       <div class="callout warn"><b class="t">Ask first</b>This means changing your home router's settings and giving friends your home's internet address. If you're not the person in charge of the internet at home, ask them before you do this. Only share the address with people you trust, and switch on the <b>whitelist</b> or <b>allowlist</b> (see <a href="#settings">Settings</a>).</div>
       <ol>
         <li>Open your router's settings page (often printed on a sticker on the router) and find <b>Port Forwarding</b>.</li>
-        <li>Forward the server's port to this computer's address (the IP shown in the Players tab):
+        <li>Forward the server's port to this computer's address (<b>On this network</b> in the Players tab):
           <span class="ed java"><span class="chip java">Java</span> port <b>25565</b>, type <b>TCP</b>.</span>
           <span class="ed bedrock"><span class="chip bedrock">Bedrock</span> port <b>19132</b>, type <b>UDP</b>.</span></li>
-        <li>Find your internet address: search the web for <i>“what is my IP”</i>. Give that address to your friends.</li>
+        <li>Find your internet address: click <b>Look Up</b> in the Players tab (or search the web for <i>“what is my IP”</i>). Give that address to your friends. Home internet addresses can change now and then, so check it again if friends can't connect any more.</li>
       </ol>
       <h3>If the computer has a firewall</h3>
       <p>Ubuntu's firewall is usually off. If you have turned it on (it's called <b>ufw</b>), let the game through by running one of these in a Terminal:</p>

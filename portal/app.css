@@ -159,6 +159,16 @@ td.num { text-align: right; white-space: nowrap; }
 svg.spark { width: 100%; height: 50px; display: block; }
 svg.spark polyline { fill: none; stroke: var(--grass-dark); stroke-width: 2; vector-effect: non-scaling-stroke; }
 svg.spark.mem polyline { stroke: var(--note); }
+svg.spark polyline.rx, .legend .rx { stroke: #e6781f; color: #e6781f; }
+svg.spark polyline.tx, .legend .tx { stroke: #9155cc; color: #9155cc; }
+.legend { white-space: nowrap; }
+.card .big.rates { font-size: 1.1rem; }
+.card .big.rates span { white-space: nowrap; }
+.card.wide { grid-column: 1 / -1; }
+.addr { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; margin: 6px 0; }
+.addr code { overflow-wrap: anywhere; font-size: 1rem; }
+.addr .note { grid-column: 2 / -1; margin-top: -4px; }
+@media (max-width: 600px) { .addr { grid-template-columns: minmax(0, 1fr) auto; } .addr > .small:first-child { grid-column: 1 / -1; } .addr .note { grid-column: 1 / -1; } }
 
 /* ---- dialogs ---- */
 dialog { border: none; padding: 0; background: transparent; max-width: min(760px, 96vw); width: 100%; }

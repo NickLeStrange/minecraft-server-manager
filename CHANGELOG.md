@@ -5,6 +5,19 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.8.0 - 2026-12-14
+
+- New: **how players connect**, clearer and easy to copy. The Players tab shows the server's
+  address on your network, the computer's name (like `minecraft-pc.local`), its IPv6 address
+  if it has one, and the port, each with a copy button. **Look Up** finds your internet
+  address for friends elsewhere (it asks api.ipify.org, only when you click). The web portal's
+  Status page shows the same, with Copy buttons.
+- New: **network traffic** in Server resources and on the portal's Status page: what the
+  server receives and sends (Java servers) and what the whole computer does, each second and
+  in all. Bedrock servers use UDP, which the computer doesn't count server by server, so for
+  them only the computer's traffic is shown.
+- Fixed: the Kits tab didn't update after switching servers or after kits changed elsewhere.
+
 ## 1.7.0 - 2026-12-14
 
 - New: **play time**, for example to limit children's playing time. In the new Play Time tab,
