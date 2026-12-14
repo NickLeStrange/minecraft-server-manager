@@ -13,6 +13,7 @@ leave the portal calling something that's gone.
 Run: python3 -m unittest discover tests
 """
 
+import ast
 import os
 import re
 import sys
@@ -71,6 +72,35 @@ class Parity(unittest.TestCase):
         order = re.search(r"PERM_ORDER = \[(.*?)\]", js, re.S).group(1)
         shown = set(re.findall(r'"([a-z.]+)"', order))
         self.assertEqual(sorted(set(actions.PERMS) - shown - {"view"}), [], "Add these permissions to PERM_ORDER in portal/app.js.")
+
+    def _app_users_ui(self, name):
+        """A constant from users_ui.py, read from its source (it needs GTK to import)."""
+        with open(os.path.join(ROOT, "users_ui.py"), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+                return ast.literal_eval(node.value)
+        raise AssertionError(f"{name} not found in users_ui.py")
+
+    def test_every_permission_can_be_given_in_the_app(self):
+        """The same in the app's user editor (Remote Access → Users), with a title for each."""
+        shown = {k for _title, keys in self._app_users_ui("PERM_GROUPS") for k in keys}
+        self.assertEqual(sorted(set(actions.PERMS) - shown - {"view"}), [],
+                         "Add these permissions to PERM_GROUPS in users_ui.py.")
+        titles = self._app_users_ui("PERM_TITLES")
+        self.assertEqual(sorted(shown - set(titles)), [], "Add these to PERM_TITLES in users_ui.py.")
+
+    def test_activity_log_says_what_happened(self):
+        """Every action written to the activity log has words for it, in the app and the portal."""
+        logged = {n for n, a in actions.ACTIONS.items()
+                  if (callable(a.perm) or a.perm not in actions.QUIET_PERMS) and n not in actions.NO_AUDIT}
+        app_text = self._app_users_ui("ACTION_TEXT")
+        self.assertEqual(sorted(logged - set(app_text)), [], "Add these to ACTION_TEXT in users_ui.py.")
+        with open(os.path.join(ROOT, "portal", "app.js"), encoding="utf-8") as f:
+            js = f.read()
+        block = re.search(r"const ACTION_TEXT = \{(.*?)\};", js, re.S).group(1)
+        portal_text = set(re.findall(r'"([a-z_.]+)":', block))
+        self.assertEqual(sorted(logged - portal_text), [], "Add these to ACTION_TEXT in portal/app.js.")
 
 
 if __name__ == "__main__":

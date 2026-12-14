@@ -1743,7 +1743,7 @@ const ACTION_TEXT = {
   "server.create": "Set up a server", "server.remove": "Removed a server", "templates.set": "Changed the message templates",
   "server.start": "Started", "server.stop": "Stopped", "server.restart": "Restarted", "server.kill": "Force killed",
   "server.send": "Sent a command", "server.cfg.set": "Changed a setting", "server.props.save": "Changed server.properties",
-  "server.update": "Updated the server software", "server.update_check": "Checked for a server update", "server.check_start": "Started the server to check it after an update", "packs.import": "Added packs", "packs.datapack.set": "Turned a data pack on or off",
+  "server.update": "Updated the server software", "server.update_check": "Checked for a server update", "service.stop": "Stopped the background service", "kits.set": "Changed the kits", "kits.reset": "Let players claim a kit again", "kits.give": "Gave a kit", "server.check_start": "Started the server to check it after an update", "packs.import": "Added packs", "packs.datapack.set": "Turned a data pack on or off",
   "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack", "packs.rp.remove": "Removed a resource pack", "packs.remove_many": "Removed several packs",
   "packs.bedrock.set": "Turned an add-on on or off", "packs.bedrock.remove": "Removed an add-on",
   "backups.create": "Made a backup", "backups.delete": "Deleted a backup", "backups.restore": "Restored a backup",

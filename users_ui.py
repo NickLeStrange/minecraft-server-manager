@@ -32,7 +32,7 @@ PKEXEC_CANCELLED = (126, 127)
 # The order permissions are shown in, in groups
 PERM_GROUPS = [
     ("Servers", ["power", "kill", "command", "update"]),
-    ("Settings and content", ["settings", "packs", "schedule", "templates"]),
+    ("Settings and content", ["settings", "packs", "schedule", "templates", "playtime", "kits"]),
     ("Backups", ["backup.create", "backup.restore", "backup.delete", "backup.settings"]),
     ("Setting up", ["create", "remove"]),
     ("Administration", ["audit", "users"]),
@@ -41,6 +41,7 @@ PERM_TITLES = {
     "power": "Start, stop and restart", "kill": "Force kill", "command": "Send console commands",
     "update": "Update the server software", "settings": "Change settings", "packs": "Manage packs and add-ons",
     "schedule": "Change messages and schedules", "templates": "Change message templates",
+    "playtime": "Change play times", "kits": "Manage and give kits",
     "backup.create": "Make backups", "backup.restore": "Restore backups", "backup.delete": "Delete backups",
     "backup.settings": "Change backup settings", "create": "Set up new servers",
     "remove": "Remove servers from the list", "audit": "See the activity log", "users": "Manage portal users",
@@ -52,7 +53,10 @@ ACTION_TEXT = {
     "server.create": "Set up a server", "server.remove": "Removed a server", "templates.set": "Changed the message templates",
     "server.start": "Started", "server.stop": "Stopped", "server.restart": "Restarted", "server.kill": "Force killed",
     "server.send": "Sent a command", "server.cfg.set": "Changed a setting", "server.props.save": "Changed server.properties",
-    "server.update": "Updated the server software", "packs.datapack.set": "Turned a data pack on or off",
+    "server.update": "Updated the server software", "server.update_check": "Checked for a server update", "service.stop": "Stopped the background service",
+    "server.check_start": "Started the server to check it after an update",
+    "schedule.countdown": "Started a restart countdown", "kits.set": "Changed the kits",
+    "kits.reset": "Let players claim a kit again", "kits.give": "Gave a kit", "packs.datapack.set": "Turned a data pack on or off",
     "packs.datapack.remove": "Removed a data pack", "packs.rp.active": "Chose the resource pack",
     "packs.rp.remove": "Removed a resource pack", "packs.remove_many": "Removed several packs",
     "packs.bedrock.set": "Turned an add-on on or off",

@@ -5,6 +5,13 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.9.1 - 2026-12-14
+
+- Fixed: in the app's Remote Access → Users, a portal user couldn't be given the permissions to
+  manage kits or change play times (the web portal's own user page had them). The activity log
+  in the app now also describes kits, play time countdowns, update checks and check starts in
+  words, and the portal describes kit changes too.
+
 ## 1.9.0 - 2026-12-14
 
 - New: **updating a server, step by step**, in the app (Settings → Check for Updates…) and in
