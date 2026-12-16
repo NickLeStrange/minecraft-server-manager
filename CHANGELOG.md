@@ -5,6 +5,19 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.10.2 - 2026-12-16
+
+- New in the user guide: **Caddy, the portal's web server**. What Caddy is and does for the
+  portal, where it's installed from on each system, every file and setting the app makes for
+  it, the `caddy` and `mcserver` system users and how to look at them, what you can safely
+  check or change yourself, starting over with a new certificate authority, and what removing
+  remote access does. Also in the wiki. Troubleshooting has a new entry for “Bad Gateway”.
+- Fixed: on a system where the app can't install Caddy, a Caddy you installed yourself after
+  setting up remote access had its settings file replaced without the original being kept.
+  The original is now kept, and put back when remote access is removed.
+- Fixed: when Caddy's repository couldn't be reached (no internet, say), the set-up said it
+  had no packages for the system. It now says it couldn't be reached.
+
 ## 1.10.1 - 2026-12-16
 
 Fixes found by testing remote access in virtual machines on Fedora 44, Rocky Linux 10,

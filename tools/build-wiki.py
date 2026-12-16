@@ -49,6 +49,7 @@ PAGES = {
     "backups": "Backups-and-Updates",
     "restore": "Restoring-a-Backup",
     "web-portal": "The-Web-Portal",
+    "caddy": "Caddy-the-Portals-Web-Server",
     "faq": "Troubleshooting",
     "glossary": "Words-Explained",
 }

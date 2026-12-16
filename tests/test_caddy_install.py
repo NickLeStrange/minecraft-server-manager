@@ -146,8 +146,13 @@ class RpmInstall(unittest.TestCase):
         self.assertFalse(os.path.exists(system.CADDY_RPM_KEY))
 
     def test_no_build_for_this_system(self):
-        with mock.patch.object(system, "fetch", side_effect=OSError("HTTP Error 404")):
-            with self.assertRaises(system.Fail):
+        import urllib.error
+        missing = urllib.error.HTTPError("https://x/repomd.xml", 404, "Not Found", {}, None)
+        with mock.patch.object(system, "fetch", side_effect=missing):
+            with self.assertRaisesRegex(system.Fail, "no packages"):
+                self.install("dnf")
+        with mock.patch.object(system, "fetch", side_effect=urllib.error.URLError("Connection refused")):
+            with self.assertRaisesRegex(system.Fail, "couldn't be reached"):
                 self.install("dnf")
         self.assertFalse(os.path.exists(system.CADDY_RPM_REPO))
 
@@ -213,6 +218,25 @@ class RpmInstall(unittest.TestCase):
 
 
 class Caddyfile(unittest.TestCase):
+    def test_original_kept_once(self):
+        """A Caddyfile that isn't the app's is kept before the app's replaces it, and only the
+        first time (a later run never keeps the app's own file as the original)."""
+        d = tempfile.mkdtemp(prefix="mcsm-caddyfile-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        path = d + "/Caddyfile"
+        with open(path, "w") as f:
+            f.write(":80 {\n\tfile_server\n}\n")
+        with mock.patch.object(system, "CADDYFILE", path), \
+                mock.patch.object(system, "CADDY_AUTOSAVE", d + "/autosave.json"):
+            system.keep_original_caddyfile()
+            system.write_caddyfile()
+            system.keep_original_caddyfile()
+            with open(path + ".before-mc-server-manager") as f:
+                self.assertIn("file_server", f.read())
+            os.remove(path + ".before-mc-server-manager")
+            system.keep_original_caddyfile()        # the app's own file is never kept
+            self.assertFalse(os.path.exists(path + ".before-mc-server-manager"))
+
     def test_settings(self):
         d = tempfile.mkdtemp(prefix="mcsm-caddyfile-")
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)

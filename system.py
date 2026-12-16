@@ -42,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 SYSTEM_USER = "mcserver"
@@ -588,8 +589,7 @@ def install_caddy():
     # off until the portal is turned on (the Debian package starts it serving a welcome page on port 80)
     run(["systemctl", "disable", "--now", "caddy"], check=False)
     os.makedirs(CADDY_SITE_DIR, exist_ok=True)
-    if os.path.exists(CADDYFILE) and not os.path.exists(CADDYFILE + ".before-mc-server-manager"):
-        shutil.copy2(CADDYFILE, CADDYFILE + ".before-mc-server-manager")
+    keep_original_caddyfile()
     write_caddyfile()
     say("  Caddy is installed and switched off (the web portal isn't turned on yet).")
     return False
@@ -688,8 +688,14 @@ def install_caddy_rpm(build):
     for it, and the package is checked afterwards to have come from there."""
     try:
         fetch(f"{CADDY_RPM_BASE}{build}/repodata/repomd.xml")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise Fail(f"Caddy's repository has no packages for this system ({build}).") from None
+        raise Fail(f"Caddy's repository couldn't be reached ({e}). Check the internet connection and "
+                   "try again.") from None
     except OSError as e:
-        raise Fail(f"Caddy's repository has no packages for this system ({build}): {e}") from None
+        raise Fail(f"Caddy's repository couldn't be reached ({e}). Check the internet connection and "
+                   "try again.") from None
     if not shutil.which("gpg"):
         raise Fail("gpg is needed to check Caddy's signing key; install gnupg2 and try again.")
     key = checked_key(CADDY_RPM_KEY_URL, CADDY_RPM_FPR)
@@ -758,6 +764,14 @@ def remove_caddy():
         except OSError:
             pass
     shutil.rmtree(CADDY_HOME, ignore_errors=True)
+
+
+def keep_original_caddyfile():
+    """Before the app's Caddyfile first replaces another one, keep that as
+    Caddyfile.before-mc-server-manager (put back when remote access is removed)."""
+    orig = CADDYFILE + ".before-mc-server-manager"
+    if os.path.exists(CADDYFILE) and not os.path.exists(orig) and not caddyfile_is_ours_or_missing():
+        shutil.copy2(CADDYFILE, orig)
 
 
 def write_caddyfile():
@@ -1021,6 +1035,11 @@ def cmd_uninstall(_args):
         firewall(portal["port"], False)
     if info.get("caddy_preinstalled") is False:
         remove_caddy()
+    elif os.path.exists(CADDYFILE + ".before-mc-server-manager"):
+        # a Caddy installed by hand after the set-up: it gets its own settings back and stays
+        # off, as the portal left it (it's a package of yours; remove it if you like)
+        run(["systemctl", "disable", "--now", "caddy"], check=False)
+        os.replace(CADDYFILE + ".before-mc-server-manager", CADDYFILE)
     shutil.rmtree(CADDY_SITE_DIR, ignore_errors=True)
     selinux_portal(False)
 
@@ -1277,7 +1296,10 @@ def portal_on(o, info, port, step_prefix="STEP"):
         selinux_port_free(labelled)
         labelled = None
     if caddyfile_is_ours_or_missing() or not info.get("caddy_preinstalled"):
-        write_caddyfile()           # always the current version of the app's own settings
+        # always the current version of the app's own settings (a Caddy installed by hand after
+        # the set-up, where the app couldn't install it, is the portal's too: its file is kept)
+        keep_original_caddyfile()
+        write_caddyfile()
     else:
         with open(CADDYFILE) as f:
             if f"import {CADDY_SITE_DIR}/*.caddy" not in f.read():

@@ -333,11 +333,11 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
         <li>A <b>system user called mcserver</b> is created. Your servers run as this user from then on, not as you, so the web portal could never reach your own files. It can't log in and has no password.</li>
         <li>The background service is installed in <code>/opt/mc-server-manager</code> and <b>starts with the computer</b>, so the portal can reach your servers even when you're not logged in. It can only change its own folder.</li>
         <li>Your servers <b>move</b> to <code>/var/lib/mc-server-manager/servers</code>. Every file is checked after copying, and the originals are deleted only once the servers work in their new place. You still have full access to them, and <b>☰ → Open Server Folder</b> still works.</li>
-        <li><b>Caddy</b>, the web server that will show the portal over a secure connection, is installed and stays switched off until you turn the portal on. On Ubuntu, Debian, Fedora and RHEL (and Rocky Linux, AlmaLinux and CentOS Stream) it comes from Caddy's own website; on openSUSE (Tumbleweed and Leap) it's openSUSE's own copy of Caddy. Systems based on these work too. On other systems, install Caddy yourself first, as <a href="https://caddyserver.com/docs/install">Caddy's website</a> explains; the app tells you if it's needed.</li>
+        <li><b>Caddy</b>, the web server that will show the portal over a secure connection, is installed and stays switched off until you turn the portal on. On Ubuntu, Debian, Fedora and RHEL (and Rocky Linux, AlmaLinux and CentOS Stream) it comes from Caddy's own website; on openSUSE (Tumbleweed and Leap) it's openSUSE's own copy of Caddy. Systems based on these work too. On other systems, install Caddy yourself, as <a href="https://caddyserver.com/docs/install">Caddy's website</a> explains; the app tells you if it's needed. <a href="#caddy">Caddy, the portal's web server</a> explains it all.</li>
       </ul>
       <p>Stop your servers first, then click <b>Set Up Remote Access…</b>. Your computer asks for <b>your password</b>. It asks every time anything about remote access changes, so nobody who sits down at your unlocked computer can change it. Setting up takes a few minutes, and the dialog shows each step. Afterwards, click <b>Restart the App</b>.</p>
       <p>Once remote access is set up, closing the app never stops the background service: it keeps running for the portal. <b>Stop Servers &amp; Quit</b> stops your servers, but the service itself keeps going.</p>
-      <div class="callout note"><b class="t">Updating and removing</b>When you update the app, a bar at the top of the window says your servers run on an older version, until you update the background service: click <b>Update…</b> there (or use <b>☰ → Remote Access…</b>). New features, like kits, play time and network traffic, only work once the service is updated. Updating it stops any running servers safely, and you start them again afterwards. <b>Remove…</b> puts everything back as it was: your servers move back to <code>MinecraftServers</code> in your home folder (checked first), and the mcserver user, the service and Caddy are removed.</div>
+      <div class="callout note"><b class="t">Updating and removing</b>When you update the app, a bar at the top of the window says your servers run on an older version, until you update the background service: click <b>Update…</b> there (or use <b>☰ → Remote Access…</b>). New features, like kits, play time and network traffic, only work once the service is updated. Updating it stops any running servers safely, and you start them again afterwards. <b>Remove…</b> puts everything back as it was: your servers move back to <code>MinecraftServers</code> in your home folder (checked first), and the mcserver user, the service and Caddy (if the app installed it) are removed.</div>
 
       <h3>Portal users</h3>
       <p>Once remote access is set up, <b>☰ → Remote Access…</b> lists the <b>portal users</b>: the people who'll be able to sign in to the web portal. Click <b>+</b> to add one, or click a user to change them. Your computer asks for <b>your password</b> for every change.</p>
@@ -951,6 +951,85 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
       <div class="callout note"><b class="t">Someone keeps locking a user out?</b>Anyone who knows a user name can lock that user out for 15 minutes by typing wrong passwords. That's the price of stopping password guessing. <b>Activity</b> shows the device's address for each wrong try, and you can unlock the user from their page.</div>
     </section>
 
+    <section class="panel" id="caddy" data-title="🔒 Caddy, the portal's web server">
+      <h2><span class="emo">🔒</span> Caddy, the portal's web server</h2>
+      <p><b>Caddy</b> is a free, open-source web server (<a href="https://caddyserver.com">caddyserver.com</a>) used by many websites. The web portal itself runs inside the app's background service; Caddy stands in front of it and does three things:</p>
+      <ul>
+        <li>It <b>encrypts the connection</b> (HTTPS), with a certificate it makes for itself, so nobody on your network can read passwords or change what's sent.</li>
+        <li>It <b>turns away every device that isn't on your home network</b>, before the portal sees anything.</li>
+        <li>It <b>passes the rest on</b> to the background service through a private connection on your computer (a <i>socket</i>) that only Caddy can open.</li>
+      </ul>
+      <p>Caddy does nothing else for the app: it doesn't serve other pages, doesn't listen on port 80, and its admin interface is switched off, so no other program on the computer can change its settings. You never have to touch it: the app installs it, sets it up, and takes it away again. This page is for anyone who wants to know what's on their computer, or needs to look at it themselves.</p>
+
+      <h3>Where Caddy comes from</h3>
+      <p>Caddy is installed when you <a href="#running">set up remote access</a> (or, if that wasn't possible then, when you first turn the portal on), with your system's own package manager:</p>
+      <table>
+        <tr><th>System</th><th>Caddy comes from</th></tr>
+        <tr><td><b>Ubuntu, Debian</b> and systems based on them (Linux Mint, Pop!_OS, Zorin OS…)</td><td>Caddy's own repository, with <code>apt</code>. Its signing key's fingerprint is checked first, and Caddy's repository is ranked ahead of other copies of Caddy.</td></tr>
+        <tr><td><b>Fedora</b>, and <b>RHEL 8, 9 and 10</b> and systems like it (Rocky Linux, AlmaLinux, CentOS Stream, Oracle Linux)</td><td>Caddy's own builds (on Fedora's COPR build service, as Caddy's website explains), with <code>dnf</code>. Its signing key's fingerprint is checked first, and the repository is ranked ahead of the system's own copy.</td></tr>
+        <tr><td><b>openSUSE</b> Tumbleweed, Slowroll and Leap</td><td>openSUSE's own Caddy package, from openSUSE's repositories, with <code>zypper</code>.</td></tr>
+        <tr><td>Other systems (Arch, Manjaro, NixOS, image-based systems such as Fedora Silverblue…)</td><td>Not installed automatically: install it yourself, as below.</td></tr>
+      </table>
+      <p>After installing, the app checks that Caddy really came from where it should. If it didn't, it stops and takes away what it added. From then on, Caddy gets its updates with your system's normal updates. Setting up was tested on Fedora 44, Rocky Linux 10, openSUSE Tumbleweed and openSUSE Leap 16 (with SELinux and firewalld on), as well as Ubuntu.</p>
+      <div class="callout tip"><b class="t">On a system the app can't install Caddy on</b>Remote access is still set up; only the portal needs Caddy. Install Caddy with your system's package manager (on Arch, <code>sudo pacman -S caddy</code>), then turn the portal on in the app. The package must provide the <code>caddy</code> command, the <code>caddy</code> service and user, and settings in <code>/etc/caddy/Caddyfile</code>, as the packages on <a href="https://caddyserver.com/docs/install">Caddy's install page</a> do. The app keeps that package's own <code>Caddyfile</code> as <code>Caddyfile.before-mc-server-manager</code> and puts it back when remote access is removed. Caddy itself stays installed then, as it's yours.</div>
+      <div class="callout note"><b class="t">Already using Caddy for something else?</b>If Caddy was installed before you set up remote access, the app leaves it and its settings alone. To use the portal, add this line to your <code>/etc/caddy/Caddyfile</code> (the app tells you when it's missing), then turn the portal on:
+        <div class="cmd"><pre>import /etc/caddy/mc-server-manager/*.caddy</pre><button class="btn copy">Copy</button></div>
+        The portal is then one more site in your Caddy. <b>Turn Off…</b> only takes the portal's site away and restarts Caddy, and removing remote access leaves Caddy installed. Your own global settings apply to the portal too: on Fedora, RHEL and openSUSE, if Caddy won't start once the portal is added, add <code>servers { protocols h1 h2 }</code> to your global options (SELinux doesn't let Caddy offer HTTP/3 on the portal's port).</div>
+
+      <h3>What the app sets up</h3>
+      <table>
+        <tr><th>What</th><th>What it's for</th></tr>
+        <tr><td><code>/etc/caddy/Caddyfile</code></td><td>Caddy's main settings, written by the app (its first line says so). Admin interface off; Caddy never starts from a saved copy of its settings instead of this file; your system's trusted certificates are left alone; nothing on port 80; HTTP/1.1 and HTTP/2 only. It brings in the portal's site from the folder below.</td></tr>
+        <tr><td><code>/etc/caddy/Caddyfile.before-mc-server-manager</code></td><td>The settings file the package came with, kept so it can be put back.</td></tr>
+        <tr><td><code>/etc/caddy/mc-server-manager/portal.caddy</code></td><td>The portal's site: its addresses and port, a certificate from Caddy's own certificate authority, “home network only”, uploads of up to 1.1 GB (for packs and backups), and where to pass requests on. Only there while the portal is on.</td></tr>
+        <tr><td><code>/run/mc-server-manager/portal/portal.sock</code></td><td>The private connection to the background service. Only members of the <code>mcsm-portal</code> group can open it: Caddy, and the service itself.</td></tr>
+        <tr><td><code>/var/lib/caddy/.local/share/caddy</code></td><td>Caddy's own data: its certificate authority (“Caddy Local Authority”, valid for 10 years, with its private key) and the portal's certificates, which Caddy renews by itself.</td></tr>
+        <tr><td><code>/etc/mc-server-manager/portal-ca.crt</code></td><td>A copy of the certificate authority's certificate (never its key), which <b>Save…</b> gives you to <a href="#web-portal">install on your devices</a>.</td></tr>
+        <tr><td>Firewall rules</td><td>If ufw (Ubuntu's firewall) or firewalld (Fedora's, RHEL's and openSUSE's) is on: home networks (<code>10.0.0.0/8</code>, <code>172.16.0.0/12</code>, <code>192.168.0.0/16</code>) may reach the portal's port over TCP. In ufw, they're marked <code>mc-server-manager portal</code>.</td></tr>
+        <tr><td>SELinux (Fedora, RHEL, openSUSE)</td><td>A small policy module, <code>mc_server_manager_portal</code>, that lets Caddy open the portal's socket. A port other than 8443 is labelled as a web port while the portal uses it.</td></tr>
+      </table>
+      <p>The <code>caddy</code> service is <b>off</b> until you turn the portal on. While the portal is on, it starts with the computer. <b>Turn Off…</b> stops it and switches that off again.</p>
+
+      <h3>The caddy and mcserver users</h3>
+      <p>Two system accounts are involved. Neither has a password, neither can log in, and neither is a person, so they don't show up on the login screen.</p>
+      <ul>
+        <li><b>caddy</b> is made by the Caddy package, not by the app. Caddy runs as this user, with <code>/var/lib/caddy</code> as its home folder. The app only adds it to the <code>mcsm-portal</code> group, so it can open the portal's socket.</li>
+        <li><b>mcserver</b> is made by the app. The background service and your servers run as this user, with <code>/var/lib/mc-server-manager</code> as its home folder. You keep access to the servers' files through special permissions, without being in its group.</li>
+      </ul>
+      <p>You can look at them in a Terminal:</p>
+      <div class="cmd"><pre>id caddy
+getent group mcsm-portal
+sudo passwd -S caddy
+sudo ls -la /var/lib/caddy/.local/share/caddy</pre><button class="btn copy">Copy</button></div>
+      <p><code>id caddy</code> should list the groups <code>caddy</code> and <code>mcsm-portal</code>, and <code>passwd -S</code> shows that it has no password that could be used (an <code>L</code>, for locked, on most systems). To run a command as one of these users, use <code>sudo -u caddy …</code> or <code>sudo -u mcserver …</code>; logging in as them isn't possible.</p>
+      <div class="callout warn"><b class="t">Leave them as they are</b>Don't give these users a password or a login shell, don't add them to other groups, and don't delete them while remote access is set up. If <code>caddy</code> is taken out of the <code>mcsm-portal</code> group, the portal shows “Bad Gateway” (error 502); turning the portal off and on again puts it back.</div>
+
+      <h3>Looking at Caddy yourself</h3>
+      <p>These are safe to run at any time:</p>
+      <div class="cmd"><pre>systemctl status caddy
+journalctl -u caddy -n 50 --no-pager
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile</pre><button class="btn copy">Copy</button></div>
+      <p>The first shows whether Caddy is running, the second its latest messages (add <code>-f</code> instead of <code>-n 50 --no-pager</code> to watch them as they come), and the third checks its settings without changing anything. Firewall rules: <code>sudo ufw status</code> or <code>sudo firewall-cmd --list-rich-rules</code>. SELinux: <code>sudo semodule -l | grep mc_server</code>.</p>
+      <p>To restart Caddy, use <code>sudo systemctl restart caddy</code>. <code>systemctl reload caddy</code> doesn't work, on purpose: reloading goes through Caddy's admin interface, which the app switches off.</p>
+
+      <h3>Changing things</h3>
+      <ul>
+        <li><b>Change the port or the addresses in the app</b>: <b>Turn On…</b> with another port, or <b>Refresh…</b> when your computer's address changed. The app writes <code>Caddyfile</code> and <code>portal.caddy</code> again each time you turn the portal on, refresh its addresses or update the background service, so <b>changes made by hand to those two files don't last</b>.</li>
+        <li><b>Want Caddy to serve other websites too?</b> The Caddy the app installs belongs to the portal. Install Caddy yourself <i>before</i> setting up remote access and add the <code>import</code> line above: then the app never touches your settings. (If remote access is already set up: remove it, install and set up your own Caddy, then set remote access up again.)</li>
+        <li><b>Stopping Caddy</b>: use <b>Turn Off…</b> in the app. If you stop it with <code>systemctl stop caddy</code> instead, the portal is unreachable until Caddy starts again (at the latest when the computer restarts).</li>
+        <li><b>If you uninstall Caddy yourself</b>, the portal stops working. Turning it on again in the app installs Caddy again (on the systems listed above).</li>
+        <li><b>Starting with a new certificate authority</b> (for example, if you think someone copied its key): <b>Turn Off…</b> the portal, run <code>sudo rm -r /var/lib/caddy/.local/share/caddy</code>, and <b>Turn On…</b> again. Caddy makes a new certificate authority; <b>Save…</b> its certificate and install it on each device again, and remove the old one from them.</li>
+      </ul>
+
+      <h3>When remote access is removed</h3>
+      <ul>
+        <li><b>If the app installed Caddy</b>, it's uninstalled again, with its repository and signing key, the app's settings files and Caddy's data (including the certificate authority's private key). On Ubuntu and Debian, the package's own <code>Caddyfile</code> is put back, as apt keeps settings files of removed packages.</li>
+        <li><b>If you installed Caddy</b> (before or after setting up), it stays installed and gets its own <code>Caddyfile</code> back if the app replaced it.</li>
+        <li>The firewall rules, the SELinux module and port label, the <code>mcsm-portal</code> group and the <code>mcserver</code> user are removed.</li>
+        <li>The <code>caddy</code> user may stay behind: packages usually leave the system users they made. It's harmless. Once Caddy isn't installed any more, you can remove it with <code>sudo userdel caddy</code>.</li>
+      </ul>
+    </section>
+
     <section class="panel" id="faq" data-title="🛠️ Troubleshooting">
       <h2><span class="emo">🛠️</span> Troubleshooting</h2>
       <p>First, look at the <b>Console</b> tab: red lines usually explain the problem.</p>
@@ -990,6 +1069,7 @@ footer .panel { display: block; max-width: 900px; margin: 0 auto 12px; }
           <li>Did the computer's address change? Click <b>Refresh…</b> next to <b>Addresses changed?</b> in <b>☰ → Remote Access…</b>.</li>
           <li>The app opens the port in Ubuntu's firewall (ufw) and in the one Fedora, RHEL and openSUSE use (firewalld), when they're on. Another firewall program may still block it: allow port <b>8443</b> (TCP) from your home network.</li>
         </ul></div></details>
+      <details><summary>The portal: “Bad Gateway” (error 502)</summary><div>Caddy is running, but can't reach the background service. Check that the service is running (<b>☰ → About → Troubleshooting → Debugging Information</b>), then <b>Turn Off…</b> and <b>Turn On…</b> the portal in <b>☰ → Remote Access…</b>, which sets Caddy's access up again. <code>journalctl -u caddy -n 50</code> shows Caddy's own messages; see <a href="#caddy">Caddy, the portal's web server</a>.</div></details>
       <details><summary>A new feature doesn't work, or shows nothing</summary><div>If the window shows a bar saying your servers run on an older version, the background service hasn't been updated yet: click <b>Update…</b> in that bar. Until then, the servers keep the features of the older version. <b>☰ → About → Troubleshooting → Debugging Information</b> shows the background service's version.</div></details>
       <details><summary>The portal shows something old after an update</summary><div>An open portal page refreshes itself once the service has been updated. If it still looks old, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> to reload the page fully.</div></details>
       <details><summary>The portal: “Too many tries” or “locked”</summary><div>Wait a minute after “Too many tries”. A locked account opens again after 15 minutes, or straight away when you click <b>Unlock</b> on the user's page in <b>☰ → Remote Access…</b>.</div></details>
