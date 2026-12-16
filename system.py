@@ -68,17 +68,19 @@ CADDY_LIST = "/etc/apt/sources.list.d/caddy-stable.list"
 CADDY_PIN = "/etc/apt/preferences.d/caddy-stable"
 CADDY_ORIGIN = "dl.cloudsmith.io"
 CADDY_REPO = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
-# Fedora, RHEL and its rebuilds (Rocky, AlmaLinux, CentOS Stream, Oracle Linux) and openSUSE
-# Tumbleweed: Caddy's own RPM builds, from its group on Fedora's COPR build service
-# (https://caddyserver.com/docs/install). Its signing key's fingerprint is checked here as well.
+# Fedora, RHEL and its rebuilds (Rocky, AlmaLinux, CentOS Stream, Oracle Linux): Caddy's own
+# RPM builds, from its group on Fedora's COPR build service (https://caddyserver.com/docs/install).
+# Its signing key's fingerprint is checked here as well. (openSUSE uses its own Caddy package:
+# Caddy's builds for it can't be installed there.)
 CADDY_RPM_BASE = "https://download.copr.fedorainfracloud.org/results/@caddy/caddy/"
 CADDY_RPM_KEY_URL = CADDY_RPM_BASE + "pubkey.gpg"
 CADDY_RPM_FPR = "4A76F92FF6D40440F8FC4F36C52191B1D605147E"
 CADDY_RPM_VENDOR = "Fedora Copr - group @caddy"
 CADDY_RPM_KEY = "/etc/pki/rpm-gpg/RPM-GPG-KEY-caddy-copr"
 CADDY_RPM_REPO_ID = "caddy-copr"
-CADDY_RPM_REPOS = {"dnf": f"/etc/yum.repos.d/{CADDY_RPM_REPO_ID}.repo",
-                   "zypper": f"/etc/zypp/repos.d/{CADDY_RPM_REPO_ID}.repo"}
+CADDY_RPM_REPO = f"/etc/yum.repos.d/{CADDY_RPM_REPO_ID}.repo"
+CADDY_ZYPP_REPO = f"/etc/zypp/repos.d/{CADDY_RPM_REPO_ID}.repo"     # 1.10.0 added it on openSUSE
+SUSE_VENDORS = ("openSUSE", "SUSE")
 # SELinux (Fedora, RHEL, openSUSE): Caddy runs confined as httpd_t, and may only listen on web
 # ports and connect to web sockets. This small module lets it reach the portal's socket, which
 # the background service (an ordinary, unconfined system service) makes in /run.
@@ -96,6 +98,8 @@ CADDYFILE = "/etc/caddy/Caddyfile"
 CADDY_MARK = "# Written by io.github.McServerManager."
 OLD_CADDY_MARKS = ("# Written by Worldkeeper.", "# Written by Minecraft Server Manager.")
 CADDY_CA = "/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt"
+CADDY_HOME = "/var/lib/caddy"
+CADDY_AUTOSAVE = CADDY_HOME + "/.config/caddy/autosave.json"
 PORTAL_GROUP = "mcsm-portal"            # Caddy and the service: who may use the portal's socket
 PORTAL_FILE = ETC + "/portal.json"
 PORTAL_CA = ETC + "/portal-ca.crt"      # Caddy's root certificate, for the owner to put on devices
@@ -242,9 +246,9 @@ def os_release():
 
 
 def caddy_source(rel=None, arch=None):
-    """How Caddy can be installed on this system: ("apt", None), ("dnf", build) or
-    ("zypper", build), where build names Caddy's RPM build that fits (e.g. fedora-44-x86_64),
-    or (None, why) if it can't be installed automatically."""
+    """How Caddy can be installed on this system: ("apt", None), ("dnf", build), where build
+    names Caddy's RPM build that fits (e.g. fedora-44-x86_64), ("zypper", None) for openSUSE's
+    own package, or (None, why) if it can't be installed automatically."""
     if shutil.which("apt-get"):
         return "apt", None
     rel = os_release() if rel is None else rel
@@ -252,9 +256,11 @@ def caddy_source(rel=None, arch=None):
     name = rel.get("PRETTY_NAME") or rel.get("NAME") or "this system"
     if os.path.exists("/run/ostree-booted"):
         return None, f"{name} is an image-based system, where packages aren't installed one by one."
+    ids = [rel.get("ID", "")] + rel.get("ID_LIKE", "").split()
+    if any("suse" in i for i in ids):
+        return ("zypper", None) if shutil.which("zypper") else (None, "zypper isn't installed.")
     if arch not in ("x86_64", "aarch64"):
         return None, f"Caddy's packages are made for x86_64 and aarch64 computers, not {arch}."
-    ids = [rel.get("ID", "")] + rel.get("ID_LIKE", "").split()
     platform = re.fullmatch(r"platform:(el|f)(\d+)", rel.get("PLATFORM_ID", ""))
     major = (rel.get("VERSION_ID") or "").split(".")[0]
     build = None
@@ -264,16 +270,10 @@ def caddy_source(rel=None, arch=None):
         build = f"epel-{major}-{arch}"
     elif major.isdigit() and "fedora" in ids:
         build = f"fedora-{major}-{arch}"
-    elif rel.get("ID") in ("opensuse-tumbleweed", "opensuse-slowroll"):
-        build = f"opensuse-tumbleweed-{arch}"
-    if build and build.startswith("opensuse"):
-        return ("zypper", build) if shutil.which("zypper") else (None, "zypper isn't installed.")
     if build:
         return ("dnf", build) if shutil.which("dnf") else (None, "dnf isn't installed.")
-    if "suse" in " ".join(ids):
-        return None, f"Caddy's own packages are made for openSUSE Tumbleweed, not {name}."
     return None, f"Caddy can be installed automatically on Debian, Ubuntu, Fedora, RHEL and openSUSE " \
-                 f"Tumbleweed (and systems based on them), not {name}."
+                 f"(and systems based on them), not {name}."
 
 
 # --------------------------------------------------------------------------
@@ -563,7 +563,7 @@ def move_servers(owner_pw, sys_pw, items):
 
 def caddy_ours():
     """True if Caddy's repository was added by this set-up (an earlier try of it, perhaps)."""
-    return any(os.path.exists(f) for f in (CADDY_LIST, *CADDY_RPM_REPOS.values())) \
+    return any(os.path.exists(f) for f in (CADDY_LIST, CADDY_RPM_REPO, CADDY_ZYPP_REPO)) \
         or os.path.exists(CADDYFILE + ".before-mc-server-manager")
 
 
@@ -581,8 +581,10 @@ def install_caddy():
                    "https://caddyserver.com/docs/install and turn the web portal on again.")
     if tool == "apt":
         install_caddy_apt()
+    elif tool == "zypper":
+        install_caddy_zypper()
     else:
-        install_caddy_rpm(tool, build)
+        install_caddy_rpm(build)
     # off until the portal is turned on (the Debian package starts it serving a welcome page on port 80)
     run(["systemctl", "disable", "--now", "caddy"], check=False)
     os.makedirs(CADDY_SITE_DIR, exist_ok=True)
@@ -651,8 +653,25 @@ def install_caddy_apt():
         raise
 
 
+def installed_caddy():
+    """(vendor, version) of the installed caddy package."""
+    q = subprocess.run(["rpm", "-q", "--qf", "%{VENDOR}\\n%{VERSION}", "caddy"],
+                       capture_output=True, text=True).stdout.splitlines()
+    return tuple((q + ["", ""])[:2])
+
+
+def install_caddy_zypper():
+    """openSUSE (Tumbleweed, Slowroll and Leap): openSUSE's own Caddy package, from the system's
+    own repositories (signed by openSUSE), checked afterwards to have come from there."""
+    run(["zypper", "--non-interactive", "install", "caddy"])
+    vendor, version = installed_caddy()
+    if not vendor.startswith(SUSE_VENDORS):
+        raise Fail(f"Caddy {version} was installed, but not from openSUSE's own repository ({vendor}).")
+    say(f"  Caddy {version} installed from openSUSE's own repository.")
+
+
 def rpm_repo_text(build):
-    """The repository file for dnf and zypper (both read this format). Its priority puts it
+    """The repository file for dnf. Its priority puts it
     ahead of the system's own copy of Caddy, if it has one; dnf skips it if it can't be reached,
     so the rest of the system's updates never wait on it."""
     return (f"# Caddy web server (added by Overworldly)\n"
@@ -663,8 +682,8 @@ def rpm_repo_text(build):
             f"gpgcheck=1\nrepo_gpgcheck=0\ngpgkey=file://{CADDY_RPM_KEY}\n")
 
 
-def install_caddy_rpm(tool, build):
-    """Fedora, RHEL and its rebuilds, openSUSE Tumbleweed: Caddy's RPM repository. Its
+def install_caddy_rpm(build):
+    """Fedora, RHEL and its rebuilds: Caddy's RPM repository. Its
     signing key is checked and imported first, so the package manager trusts only that key
     for it, and the package is checked afterwards to have come from there."""
     try:
@@ -678,21 +697,14 @@ def install_caddy_rpm(tool, build):
     with open(CADDY_RPM_KEY, "wb") as f:
         f.write(key)
     os.chmod(CADDY_RPM_KEY, 0o644)
-    repo = CADDY_RPM_REPOS[tool]
-    os.makedirs(os.path.dirname(repo), exist_ok=True)
-    with open(repo, "w") as f:
+    os.makedirs(os.path.dirname(CADDY_RPM_REPO), exist_ok=True)
+    with open(CADDY_RPM_REPO, "w") as f:
         f.write(rpm_repo_text(build))
-    os.chmod(repo, 0o644)
+    os.chmod(CADDY_RPM_REPO, 0o644)
     try:
         run(["rpm", "--import", CADDY_RPM_KEY])
-        if tool == "dnf":
-            run(["dnf", "install", "-y", "caddy"])
-        else:
-            run(["zypper", "--non-interactive", "refresh", CADDY_RPM_REPO_ID])
-            run(["zypper", "--non-interactive", "install", "caddy"])
-        q = subprocess.run(["rpm", "-q", "--qf", "%{VENDOR}\\n%{VERSION}", "caddy"],
-                           capture_output=True, text=True).stdout.splitlines()
-        vendor, version = (q + ["", ""])[:2]
+        run(["dnf", "install", "-y", "caddy"])
+        vendor, version = installed_caddy()
         if vendor != CADDY_RPM_VENDOR:
             raise Fail(f"Caddy {version} was installed, but not from Caddy's own repository.")
         say(f"  Caddy {version} installed from Caddy's own repository.")
@@ -703,7 +715,7 @@ def install_caddy_rpm(tool, build):
 
 def remove_caddy_repo():
     """Take away Caddy's repository and signing key, if this set-up added them."""
-    for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN, *CADDY_RPM_REPOS.values()):
+    for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN, CADDY_RPM_REPO, CADDY_ZYPP_REPO):
         if os.path.exists(f):
             os.remove(f)
     if os.path.exists(CADDY_RPM_KEY):
@@ -714,29 +726,55 @@ def remove_caddy_repo():
 
 
 def remove_caddy():
-    """Uninstall Caddy, which this set-up installed, with the package manager it came from."""
+    """Uninstall Caddy, which this set-up installed, with the package manager it came from,
+    and what it leaves behind: its data (its own certificate authority, whose private key no
+    one needs any more) and, for RPM packages, the settings files (the package's own original
+    goes back for apt, which keeps settings files of removed packages)."""
     run(["systemctl", "disable", "--now", "caddy"], check=False)
-    if os.path.exists(CADDY_LIST) and shutil.which("apt-get"):
+    apt = os.path.exists(CADDY_LIST) and shutil.which("apt-get")
+    if apt:
         run(["apt-get", "remove", "-y", "caddy"], check=False, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
-    elif os.path.exists(CADDY_RPM_REPOS["dnf"]) and shutil.which("dnf"):
+    elif os.path.exists(CADDY_RPM_REPO) and shutil.which("dnf"):
         run(["dnf", "remove", "-y", "caddy"], check=False)
-    elif os.path.exists(CADDY_RPM_REPOS["zypper"]) and shutil.which("zypper"):
+    elif shutil.which("zypper"):            # openSUSE's own package (no repository was added)
         run(["zypper", "--non-interactive", "remove", "caddy"], check=False)
     remove_caddy_repo()
     orig = CADDYFILE + ".before-mc-server-manager"
-    if os.path.exists(orig):
+    if shutil.which("caddy"):
+        say("  Caddy is still installed, so its settings and data are kept.")
+        if os.path.exists(orig):
+            os.replace(orig, CADDYFILE)
+        return
+    if apt and os.path.exists(orig):
         os.replace(orig, CADDYFILE)
+    else:
+        for f in (orig, CADDYFILE + ".rpmsave", CADDYFILE):
+            if f == orig or caddyfile_is_ours_or_missing(f):
+                if os.path.lexists(f):
+                    os.remove(f)
+        shutil.rmtree(CADDY_SITE_DIR, ignore_errors=True)
+        try:
+            os.rmdir(os.path.dirname(CADDYFILE))    # only if nothing else is left in it
+        except OSError:
+            pass
+    shutil.rmtree(CADDY_HOME, ignore_errors=True)
 
 
 def write_caddyfile():
     """Caddy's main settings: no admin interface (nothing on this computer can reconfigure
     Caddy behind the app's back), no changes to the system's trusted certificates, nothing on
     port 80 (no HTTP redirects: only the portal's own port is opened), and the portal's site
-    from its own file."""
+    from its own file. Caddy never saves a copy of its settings to start from instead of this
+    file (openSUSE starts it with --resume, which would prefer that copy). Only HTTP/1.1 and
+    HTTP/2 are used: HTTP/3 would need the port open for UDP as well, which neither the
+    firewall rules nor SELinux allow (Caddy wouldn't start)."""
+    if os.path.lexists(CADDY_AUTOSAVE):
+        os.remove(CADDY_AUTOSAVE)
     with open(CADDYFILE, "w") as f:
         f.write(f"{CADDY_MARK} The portal's site is in the file below once it's turned on.\n"
                 "# The original file is kept as Caddyfile.before-mc-server-manager.\n"
-                "{\n\tadmin off\n\tskip_install_trust\n\tauto_https disable_redirects\n}\n\n"
+                "{\n\tadmin off\n\tpersist_config off\n\tskip_install_trust\n\tauto_https disable_redirects\n"
+                "\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n\n"
                 f"import {CADDY_SITE_DIR}/*.caddy\n")
     os.chmod(CADDYFILE, 0o644)
 
@@ -918,10 +956,10 @@ def cmd_update_finish(_args):
     say(f"DONE: Updated to version {rid}.")
 
 
-def caddyfile_is_ours_or_missing():
+def caddyfile_is_ours_or_missing(path=None):
     """True if Caddy's main settings file is the app's own (or there isn't one)."""
     try:
-        with open(CADDYFILE) as f:
+        with open(path or CADDYFILE) as f:
             return f.read().startswith((CADDY_MARK,) + OLD_CADDY_MARKS)
     except FileNotFoundError:
         return True

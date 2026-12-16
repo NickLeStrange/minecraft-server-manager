@@ -102,8 +102,7 @@ class RemoteAccessDialog(Adw.Dialog):
         g.add(self.move_row)
         g.add(_row("Installs Caddy from its official website",
                    "The web server that will show the portal over a secure (HTTPS) connection. It stays switched "
-                   "off until you turn the portal on. Works on Ubuntu, Debian, Fedora, RHEL and openSUSE "
-                   "Tumbleweed.", "network-server-symbolic"))
+                   "off until you turn the portal on. Works on Ubuntu, Debian, Fedora, RHEL and openSUSE.", "network-server-symbolic"))
         page.add(g)
 
         self.note = Adw.PreferencesGroup()

@@ -282,7 +282,7 @@ class Service:
             gi.require_version("GLibUnix", "2.0")
             from gi.repository import GLibUnix
             add_signal = GLibUnix.signal_add
-        except (ValueError, ImportError):      # older GLib
+        except (ValueError, ImportError, AttributeError):      # older GLib (2.80 has GLibUnix without it)
             add_signal = GLib.unix_signal_add
         for sig in (signal.SIGTERM, signal.SIGINT):
             add_signal(GLib.PRIORITY_HIGH, sig, self._on_signal)

@@ -5,6 +5,28 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.10.1 - 2026-12-16
+
+Fixes found by testing remote access in virtual machines on Fedora 44, Rocky Linux 10,
+openSUSE Tumbleweed and openSUSE Leap 16, all with SELinux and firewalld on. All four now set
+up, turn the portal on (on port 8443 and on another port), keep it working after restarts,
+turn it off and remove everything again.
+
+- Fixed: on openSUSE, Caddy couldn't be installed (Caddy's own build for openSUSE can't be
+  installed there). The app now installs openSUSE's own Caddy package, which also works on
+  openSUSE Leap, and checks that it came from openSUSE.
+- Fixed: with SELinux on (openSUSE in particular), Caddy didn't start, because it also tried
+  to offer HTTP/3, which needs a UDP port that SELinux doesn't let it use. The portal now uses
+  HTTP/1.1 and HTTP/2 only (the firewall only ever let the portal's TCP port through anyway).
+- Fixed: Caddy could start from an older saved copy of its settings instead of the app's
+  (openSUSE starts it that way), so a changed port might not have taken effect. It never saves
+  such a copy now.
+- Fixed: removing remote access left Caddy's settings and data behind on Fedora, RHEL and
+  openSUSE, including the private key of Caddy's own certificate authority. When the set-up
+  installed Caddy, they're removed with it now (and on Ubuntu and Debian, its data is too).
+- Fixed: running the app from its folder (not the AppImage) on systems with GLib 2.80, such as
+  RHEL 10 and Rocky Linux 10, the background service didn't start.
+
 ## 1.10.0 - 2026-12-16
 
 - New: setting up remote access now **installs Caddy on Fedora, RHEL (and Rocky Linux,

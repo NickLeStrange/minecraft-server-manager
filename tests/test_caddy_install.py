@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 NickLeStrange
 """Installing Caddy on systems without apt: which of Caddy's RPM builds fits (Fedora, RHEL and
-its rebuilds, openSUSE Tumbleweed), the steps taken (the signing key checked, then the package
-checked to have come from Caddy's repository), removing it again, and firewalld and SELinux."""
+its rebuilds) or openSUSE's own package, the steps taken (the signing key checked, then the
+package checked to have come from the right repository), removing it again (and what it leaves
+behind), the Caddyfile, and firewalld and SELinux."""
 import os
 import shutil
 import subprocess
@@ -50,16 +51,17 @@ class Source(unittest.TestCase):
         self.assertEqual(self.source("stream"), ("dnf", "epel-9-x86_64"))
         self.assertEqual(self.source("oracle"), ("dnf", "epel-9-x86_64"))
         self.assertEqual(self.source("nobara"), ("dnf", "fedora-43-x86_64"))
-        self.assertEqual(self.source("tumbleweed"), ("zypper", "opensuse-tumbleweed-x86_64"))
+        self.assertEqual(self.source("tumbleweed"), ("zypper", None))
+        self.assertEqual(self.source("leap", arch="ppc64le"), ("zypper", None))
 
     def test_apt_comes_first(self):
         self.assertEqual(self.source("fedora", tools=("apt-get", "dnf")), ("apt", None))
 
     def test_not_automatic(self):
-        for name in ("leap", "arch"):
-            tool, why = self.source(name)
-            self.assertIsNone(tool)
-            self.assertIn(RELEASES[name]["PRETTY_NAME"], why)
+        tool, why = self.source("arch")
+        self.assertIsNone(tool)
+        self.assertIn(RELEASES["arch"]["PRETTY_NAME"], why)
+        self.assertIsNone(self.source("leap", tools=("dnf",))[0])
         tool, why = self.source("fedora", tools=())
         self.assertIsNone(tool)
         self.assertIn("dnf", why)
@@ -77,37 +79,48 @@ class Source(unittest.TestCase):
 
 
 class RpmInstall(unittest.TestCase):
+    tools = ("gpg", "dnf", "zypper", "rpm")
+
     def setUp(self):
         d = tempfile.mkdtemp(prefix="mcsm-caddy-")
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         self.d = d
-        repos = {"dnf": d + "/yum.repos.d/caddy-copr.repo", "zypper": d + "/zypp/caddy-copr.repo"}
+        os.makedirs(d + "/etc/caddy/mc-server-manager")
+        os.makedirs(d + "/lib/caddy/.local")
         for p in (mock.patch.object(system, "CADDY_RPM_KEY", d + "/pki/RPM-GPG-KEY-caddy-copr"),
-                  mock.patch.object(system, "CADDY_RPM_REPOS", repos),
+                  mock.patch.object(system, "CADDY_RPM_REPO", d + "/yum.repos.d/caddy-copr.repo"),
+                  mock.patch.object(system, "CADDY_ZYPP_REPO", d + "/zypp/caddy-copr.repo"),
+                  mock.patch.object(system, "CADDYFILE", d + "/etc/caddy/Caddyfile"),
+                  mock.patch.object(system, "CADDY_SITE_DIR", d + "/etc/caddy/mc-server-manager"),
+                  mock.patch.object(system, "CADDY_HOME", d + "/lib/caddy"),
                   mock.patch.object(system, "CADDY_LIST", d + "/caddy-stable.list"),
                   mock.patch.object(system, "CADDY_KEYRING", d + "/keyring.gpg"),
                   mock.patch.object(system, "CADDY_PIN", d + "/pin"),
                   mock.patch.object(system, "say"),
                   mock.patch.object(system, "fetch", return_value=b""),
                   mock.patch.object(system, "checked_key", return_value=b"KEY"),
-                  mock.patch.object(system.shutil, "which", side_effect=which("gpg", "dnf", "zypper", "rpm"))):
+                  mock.patch.object(system.shutil, "which", side_effect=which(*self.tools))):
             p.start()
             self.addCleanup(p.stop)
         self.calls = []
 
-    def install(self, tool, vendor=system.CADDY_RPM_VENDOR):
+    def install(self, tool, vendor=None):
         def run(cmd, check=True, **kw):
             self.calls.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "", "")
+        if vendor is None:
+            vendor = system.CADDY_RPM_VENDOR if tool == "dnf" else "openSUSE"
         query = subprocess.CompletedProcess([], 0, f"{vendor}\n2.11.9", "")
         with mock.patch.object(system, "run", side_effect=run), \
                 mock.patch.object(system.subprocess, "run", return_value=query):
-            build = "fedora-44-x86_64" if tool == "dnf" else "opensuse-tumbleweed-x86_64"
-            system.install_caddy_rpm(tool, build)
+            if tool == "dnf":
+                system.install_caddy_rpm("fedora-44-x86_64")
+            else:
+                system.install_caddy_zypper()
 
     def test_dnf(self):
         self.install("dnf")
-        repo = system.CADDY_RPM_REPOS["dnf"]
+        repo = system.CADDY_RPM_REPO
         with open(repo) as f:
             text = f.read()
         self.assertIn(f"baseurl={system.CADDY_RPM_BASE}fedora-44-x86_64/", text)
@@ -118,40 +131,104 @@ class RpmInstall(unittest.TestCase):
             self.assertEqual(f.read(), b"KEY")
         self.assertEqual(self.calls, [["rpm", "--import", system.CADDY_RPM_KEY], ["dnf", "install", "-y", "caddy"]])
 
-    def test_zypper(self):
+    def test_zypper_uses_opensuses_own_package(self):
         self.install("zypper")
-        self.assertTrue(os.path.exists(system.CADDY_RPM_REPOS["zypper"]))
-        self.assertEqual(self.calls[1:], [["zypper", "--non-interactive", "refresh", system.CADDY_RPM_REPO_ID],
-                                          ["zypper", "--non-interactive", "install", "caddy"]])
+        self.assertEqual(self.calls, [["zypper", "--non-interactive", "install", "caddy"]])
+        self.assertFalse(os.path.exists(system.CADDY_ZYPP_REPO))
+        self.assertFalse(os.path.exists(system.CADDY_RPM_KEY))
+        with self.assertRaises(system.Fail):
+            self.install("zypper", vendor="obs://build.opensuse.org/home:someone")
 
     def test_wrong_vendor_takes_the_repository_away(self):
         with self.assertRaises(system.Fail):
             self.install("dnf", vendor="Fedora Project")
-        self.assertFalse(os.path.exists(system.CADDY_RPM_REPOS["dnf"]))
+        self.assertFalse(os.path.exists(system.CADDY_RPM_REPO))
         self.assertFalse(os.path.exists(system.CADDY_RPM_KEY))
 
     def test_no_build_for_this_system(self):
         with mock.patch.object(system, "fetch", side_effect=OSError("HTTP Error 404")):
             with self.assertRaises(system.Fail):
                 self.install("dnf")
-        self.assertFalse(os.path.exists(system.CADDY_RPM_REPOS["dnf"]))
+        self.assertFalse(os.path.exists(system.CADDY_RPM_REPO))
+
+    def remove(self, still_there=False):
+        self.calls.clear()
+        tools = self.tools + (("caddy",) if still_there else ())
+        with mock.patch.object(system, "run", side_effect=lambda cmd, **k: self.calls.append(cmd) or
+                               subprocess.CompletedProcess(cmd, 0, "", "")), \
+                mock.patch.object(system.shutil, "which", side_effect=which(*tools)):
+            system.remove_caddy()
+
+    def leftovers(self):
+        """What removing an RPM leaves: the app's settings saved as .rpmsave, the original kept by
+        the set-up, the portal's site and Caddy's data (its certificate authority)."""
+        with open(system.CADDYFILE + ".rpmsave", "w") as f:
+            f.write(system.CADDY_MARK + "\n")
+        with open(system.CADDYFILE + ".before-mc-server-manager", "w") as f:
+            f.write(":80 {\n}\n")
+        with open(system.CADDY_SITE_DIR + "/portal.caddy", "w") as f:
+            f.write("x\n")
 
     def test_remove(self):
         self.install("dnf")
-        self.calls.clear()
-        with mock.patch.object(system, "run", side_effect=lambda cmd, **k: self.calls.append(cmd) or
-                               subprocess.CompletedProcess(cmd, 0, "", "")), \
-                mock.patch.object(system, "CADDYFILE", self.d + "/Caddyfile"):
-            system.remove_caddy()
+        self.leftovers()
+        self.remove()
         self.assertIn(["dnf", "remove", "-y", "caddy"], self.calls)
-        self.assertFalse(os.path.exists(system.CADDY_RPM_REPOS["dnf"]))
+        self.assertFalse(os.path.exists(system.CADDY_RPM_REPO))
         self.assertFalse(os.path.exists(system.CADDY_RPM_KEY))
+        self.assertFalse(os.path.exists(os.path.dirname(system.CADDYFILE)))
+        self.assertFalse(os.path.exists(system.CADDY_HOME))
+
+    def test_remove_opensuse(self):
+        self.install("zypper")
+        self.leftovers()
+        self.remove()
+        self.assertIn(["zypper", "--non-interactive", "remove", "caddy"], self.calls)
+        self.assertFalse(os.path.exists(os.path.dirname(system.CADDYFILE)))
+
+    def test_remove_keeps_someone_elses_files(self):
+        self.install("dnf")
+        self.leftovers()
+        with open(os.path.dirname(system.CADDYFILE) + "/other.caddy", "w") as f:
+            f.write("mine\n")
+        os.replace(system.CADDYFILE + ".rpmsave", system.CADDYFILE + ".rpmsave.keep")
+        with open(system.CADDYFILE + ".rpmsave", "w") as f:
+            f.write("# someone's own settings\n")
+        self.remove()
+        left = sorted(os.listdir(os.path.dirname(system.CADDYFILE)))
+        self.assertEqual(left, ["Caddyfile.rpmsave", "Caddyfile.rpmsave.keep", "other.caddy"])
+
+    def test_remove_when_caddy_stays(self):
+        self.install("dnf")
+        self.leftovers()
+        self.remove(still_there=True)
+        with open(system.CADDYFILE) as f:
+            self.assertEqual(f.read(), ":80 {\n}\n")
+        self.assertTrue(os.path.exists(system.CADDY_HOME))
 
     def test_ours(self):
-        with mock.patch.object(system, "CADDYFILE", self.d + "/Caddyfile"):
-            self.assertFalse(system.caddy_ours())
-            self.install("zypper")
-            self.assertTrue(system.caddy_ours())
+        self.assertFalse(system.caddy_ours())
+        self.install("dnf")
+        self.assertTrue(system.caddy_ours())
+
+
+class Caddyfile(unittest.TestCase):
+    def test_settings(self):
+        d = tempfile.mkdtemp(prefix="mcsm-caddyfile-")
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(d + "/.config/caddy")
+        autosave = d + "/.config/caddy/autosave.json"
+        with open(autosave, "w") as f:
+            f.write("{}")
+        with mock.patch.object(system, "CADDYFILE", d + "/Caddyfile"), \
+                mock.patch.object(system, "CADDY_AUTOSAVE", autosave):
+            system.write_caddyfile()
+            with open(d + "/Caddyfile") as f:
+                text = f.read()
+        self.assertFalse(os.path.exists(autosave))
+        for option in ("admin off", "persist_config off", "skip_install_trust", "auto_https disable_redirects",
+                       "protocols h1 h2"):
+            self.assertIn("\t" + option + "\n", text)
 
 
 class Firewalld(unittest.TestCase):
