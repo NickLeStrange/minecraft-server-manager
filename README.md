@@ -212,7 +212,10 @@ cd ../wiki && git add -A && git commit -m "Update from the user guide" && git pu
   It creates a `mcserver` system user, installs the
   service in `/opt/mc-server-manager` as a locked-down systemd service, moves the servers
   to `/var/lib/mc-server-manager/servers` (each copy checked file by file before the
-  originals are deleted), and installs Caddy from its official repository, switched off.
+  originals are deleted), and installs Caddy from its official repository, switched off
+  (apt on Debian and Ubuntu; Caddy's COPR builds with dnf on Fedora and RHEL 8–10 and its
+  rebuilds, or with zypper on openSUSE Tumbleweed; the signing key's fingerprint is checked
+  either way). With SELinux on, a small policy module lets Caddy reach the portal's socket.
   Every change asks for the system password (pkexec with a polkit rule). It can be
   removed again, which puts the servers back in your home folder.
 - **Web portal:** turned on from ☰ → Remote Access… (password each time). Caddy serves it

@@ -102,7 +102,8 @@ class RemoteAccessDialog(Adw.Dialog):
         g.add(self.move_row)
         g.add(_row("Installs Caddy from its official website",
                    "The web server that will show the portal over a secure (HTTPS) connection. It stays switched "
-                   "off until you turn the portal on.", "network-server-symbolic"))
+                   "off until you turn the portal on. Works on Ubuntu, Debian, Fedora, RHEL and openSUSE "
+                   "Tumbleweed.", "network-server-symbolic"))
         page.add(g)
 
         self.note = Adw.PreferencesGroup()
@@ -145,12 +146,14 @@ class RemoteAccessDialog(Adw.Dialog):
             problems.append("There isn't enough free disk space to copy the servers.")
         if not shutil.which("pkexec"):
             problems.append("pkexec is missing, so the app can't ask for your password (install polkit).")
-        if not plan["apt"] and not plan["caddy"]:
-            problems.append("This system doesn't use apt, so Caddy will need installing by hand later. "
-                            "Everything else will be set up.")
-        for p in problems:
+        notes = []
+        if not plan.get("caddy_auto") and not plan["caddy"]:
+            notes.append(f"Caddy, which the web portal needs, can't be installed automatically: "
+                         f"{plan.get('caddy_why') or 'this system is not supported.'} Install it from "
+                         "caddyserver.com/docs/install before turning the portal on. Everything else will be set up.")
+        for p in problems + notes:
             self.note.add(_row(p, "", "dialog-warning-symbolic"))
-        blocking = [p for p in problems if not p.startswith("This system doesn't use apt")]
+        blocking = problems
         self.go.set_sensitive(not blocking)
 
     def _confirm_setup(self):

@@ -52,6 +52,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa
 import client  # noqa: E402
 import completion  # noqa: E402
 import connect_ui  # noqa: E402
+import guide  # noqa: E402
 import core  # noqa: E402
 import kits_ui  # noqa: E402
 import packs  # noqa: E402
@@ -424,9 +425,16 @@ def open_path(path):
     launch_uri(Gio.File.new_for_path(path).get_uri())
 
 
+def guide_uri(section=None):
+    """The link that opens the user guide: a copy with its pictures inside it (see guide.py), at
+    a section if given."""
+    path = guide.one_file(GUIDE, os.path.join(GLib.get_user_cache_dir(), "mc-server-manager"))
+    return Gio.File.new_for_path(path).get_uri() + (f"#{section}" if section else "")
+
+
 def open_guide(win, section=None):
     """Open the user guide in the web browser, at a section if given."""
-    uri = Gio.File.new_for_path(GUIDE).get_uri() + (f"#{section}" if section else "")
+    uri = guide_uri(section)
     launch_uri(uri, lambda msg: win.toast(f"Could not open the guide ({msg}). It is in {GUIDE}"))
 
 
@@ -3238,7 +3246,7 @@ class MainWindow(Adw.ApplicationWindow):
             release_notes_version=APP_VERSION,
             release_notes=_release_notes(),
             debug_info=self._debug_info(), debug_info_filename="overworldly-info.txt")
-        d.add_link("User Guide", GLib.filename_to_uri(GUIDE))
+        d.add_link("User Guide", guide_uri())
         d.add_link("Source Code", version.source_url())
         d.add_credit_section("Written with", ["Claude, an AI model by Anthropic https://www.anthropic.com/claude"])
         d.add_legal_section("How this app is made", None, Gtk.License.CUSTOM,

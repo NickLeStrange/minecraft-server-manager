@@ -5,6 +5,24 @@ that), newest first. Versions are MAJOR.MINOR.PATCH:
 PATCH goes up for fixes, MINOR for new features, MAJOR for changes that break older set-ups.
 The app's About dialog shows the newest entry under What's New.
 
+## 1.10.0 - 2026-12-16
+
+- New: setting up remote access now **installs Caddy on Fedora, RHEL (and Rocky Linux,
+  AlmaLinux, CentOS Stream and Oracle Linux) and openSUSE Tumbleweed** too, not only on Ubuntu
+  and Debian. It uses Caddy's own packages (the ones Caddy's website points to), with their
+  signing key's fingerprint checked, and checks afterwards that Caddy came from there. Removing
+  remote access removes it again. If Caddy couldn't be installed when remote access was set up,
+  turning the web portal on now installs it first. Where Caddy can't be installed
+  automatically, the set-up says why.
+- New: on those systems, the portal's port is opened to the home network in **firewalld**, as
+  it already was in ufw, and with **SELinux** on, Caddy is allowed to reach the portal (a small
+  policy module, removed with remote access; a portal port other than 8443 is labelled as a
+  web port while it's in use).
+- Fixed: the user guide opened from the app (F1, the menu or About) showed a broken picture
+  instead of the app's icon, and no pictures at all, in browsers that are installed as Snaps
+  (such as Firefox on Ubuntu), because those only get the one file. The app now opens a copy of
+  the guide with its pictures inside it.
+
 ## 1.9.1 - 2026-12-14
 
 - Fixed: in the app's Remote Access → Users, a portal user couldn't be given the permissions to

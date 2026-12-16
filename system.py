@@ -68,6 +68,26 @@ CADDY_LIST = "/etc/apt/sources.list.d/caddy-stable.list"
 CADDY_PIN = "/etc/apt/preferences.d/caddy-stable"
 CADDY_ORIGIN = "dl.cloudsmith.io"
 CADDY_REPO = "https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main"
+# Fedora, RHEL and its rebuilds (Rocky, AlmaLinux, CentOS Stream, Oracle Linux) and openSUSE
+# Tumbleweed: Caddy's own RPM builds, from its group on Fedora's COPR build service
+# (https://caddyserver.com/docs/install). Its signing key's fingerprint is checked here as well.
+CADDY_RPM_BASE = "https://download.copr.fedorainfracloud.org/results/@caddy/caddy/"
+CADDY_RPM_KEY_URL = CADDY_RPM_BASE + "pubkey.gpg"
+CADDY_RPM_FPR = "4A76F92FF6D40440F8FC4F36C52191B1D605147E"
+CADDY_RPM_VENDOR = "Fedora Copr - group @caddy"
+CADDY_RPM_KEY = "/etc/pki/rpm-gpg/RPM-GPG-KEY-caddy-copr"
+CADDY_RPM_REPO_ID = "caddy-copr"
+CADDY_RPM_REPOS = {"dnf": f"/etc/yum.repos.d/{CADDY_RPM_REPO_ID}.repo",
+                   "zypper": f"/etc/zypp/repos.d/{CADDY_RPM_REPO_ID}.repo"}
+# SELinux (Fedora, RHEL, openSUSE): Caddy runs confined as httpd_t, and may only listen on web
+# ports and connect to web sockets. This small module lets it reach the portal's socket, which
+# the background service (an ordinary, unconfined system service) makes in /run.
+SELINUX_MODULE = "mc_server_manager_portal"
+SELINUX_RULES = (
+    "; Lets Caddy (httpd_t) connect to the web portal's socket, which the background service\n"
+    "; (unconfined_service_t) makes in /run/mc-server-manager/portal. Added by io.github.McServerManager.\n"
+    "(allow httpd_t var_run_t (sock_file (getattr write)))\n"
+    "(allow httpd_t unconfined_service_t (unix_stream_socket (connectto)))\n")
 CADDY_SITE_DIR = "/etc/caddy/mc-server-manager"
 CADDYFILE = "/etc/caddy/Caddyfile"
 # The mark uses the app's ID, not its name, so it never has to change. Marks written by older
@@ -199,8 +219,61 @@ def plan(pw):
                     "bytes": folder_bytes(src) if os.path.isdir(src) else 0, "exists": os.path.isdir(src),
                     "backup_dir": s.get("backup_dir") or ""})
     target = DATA if os.path.isdir(DATA) else "/var/lib"
+    tool, why = caddy_source()
     return {"servers": out, "free": shutil.disk_usage(target).free, "installed": os.path.exists(INSTALL_FILE),
-            "apt": shutil.which("apt-get") is not None, "caddy": shutil.which("caddy") is not None}
+            "caddy_auto": tool is not None, "caddy_why": None if tool else why,
+            "caddy": shutil.which("caddy") is not None}
+
+
+def os_release():
+    """/etc/os-release as a dict."""
+    out = {}
+    for path in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            with open(path) as f:
+                for line in f:
+                    k, sep, v = line.strip().partition("=")
+                    if sep and k and not k.startswith("#"):
+                        out[k] = v.strip().strip('"').strip("'")
+            return out
+        except OSError:
+            continue
+    return out
+
+
+def caddy_source(rel=None, arch=None):
+    """How Caddy can be installed on this system: ("apt", None), ("dnf", build) or
+    ("zypper", build), where build names Caddy's RPM build that fits (e.g. fedora-44-x86_64),
+    or (None, why) if it can't be installed automatically."""
+    if shutil.which("apt-get"):
+        return "apt", None
+    rel = os_release() if rel is None else rel
+    arch = arch or os.uname().machine
+    name = rel.get("PRETTY_NAME") or rel.get("NAME") or "this system"
+    if os.path.exists("/run/ostree-booted"):
+        return None, f"{name} is an image-based system, where packages aren't installed one by one."
+    if arch not in ("x86_64", "aarch64"):
+        return None, f"Caddy's packages are made for x86_64 and aarch64 computers, not {arch}."
+    ids = [rel.get("ID", "")] + rel.get("ID_LIKE", "").split()
+    platform = re.fullmatch(r"platform:(el|f)(\d+)", rel.get("PLATFORM_ID", ""))
+    major = (rel.get("VERSION_ID") or "").split(".")[0]
+    build = None
+    if platform:            # Fedora (f44) or RHEL and its rebuilds (el9)
+        build = ("epel" if platform.group(1) == "el" else "fedora") + f"-{platform.group(2)}-{arch}"
+    elif major.isdigit() and ({"rhel", "centos"} & set(ids)):
+        build = f"epel-{major}-{arch}"
+    elif major.isdigit() and "fedora" in ids:
+        build = f"fedora-{major}-{arch}"
+    elif rel.get("ID") in ("opensuse-tumbleweed", "opensuse-slowroll"):
+        build = f"opensuse-tumbleweed-{arch}"
+    if build and build.startswith("opensuse"):
+        return ("zypper", build) if shutil.which("zypper") else (None, "zypper isn't installed.")
+    if build:
+        return ("dnf", build) if shutil.which("dnf") else (None, "dnf isn't installed.")
+    if "suse" in " ".join(ids):
+        return None, f"Caddy's own packages are made for openSUSE Tumbleweed, not {name}."
+    return None, f"Caddy can be installed automatically on Debian, Ubuntu, Fedora, RHEL and openSUSE " \
+                 f"Tumbleweed (and systems based on them), not {name}."
 
 
 # --------------------------------------------------------------------------
@@ -488,36 +561,71 @@ def move_servers(owner_pw, sys_pw, items):
     return cfg, done
 
 
+def caddy_ours():
+    """True if Caddy's repository was added by this set-up (an earlier try of it, perhaps)."""
+    return any(os.path.exists(f) for f in (CADDY_LIST, *CADDY_RPM_REPOS.values())) \
+        or os.path.exists(CADDYFILE + ".before-mc-server-manager")
+
+
 def install_caddy():
-    """Add Caddy's official apt repository (its key's fingerprint checked) and install Caddy,
+    """Add Caddy's official repository (its signing key's fingerprint checked) and install Caddy,
     switched off until the portal is turned on. Returns True if Caddy was already installed
     (then it is left as it was). A Caddy installed by an earlier try of this set-up counts as
     not installed before."""
-    ours = os.path.exists(CADDY_LIST) or os.path.exists("/etc/caddy/Caddyfile.before-mc-server-manager")
-    if shutil.which("caddy") and not ours:
+    if shutil.which("caddy") and not caddy_ours():
         say("  Caddy is already installed; it is left as it is.")
         return True
-    if not shutil.which("apt-get"):
-        raise Fail("This system doesn't use apt, so Caddy can't be installed automatically. Install Caddy "
-                   "from https://caddyserver.com/docs/install and run the set-up again.")
-    if not shutil.which("gpg"):
-        run(["apt-get", "install", "-y", "gnupg"])
-    req = urllib.request.Request(CADDY_KEY_URL, headers={"User-Agent": "mc-server-manager-setup"})
+    tool, build = caddy_source()
+    if tool is None:
+        raise Fail(f"Caddy can't be installed automatically: {build} Install Caddy from "
+                   "https://caddyserver.com/docs/install and turn the web portal on again.")
+    if tool == "apt":
+        install_caddy_apt()
+    else:
+        install_caddy_rpm(tool, build)
+    # off until the portal is turned on (the Debian package starts it serving a welcome page on port 80)
+    run(["systemctl", "disable", "--now", "caddy"], check=False)
+    os.makedirs(CADDY_SITE_DIR, exist_ok=True)
+    if os.path.exists(CADDYFILE) and not os.path.exists(CADDYFILE + ".before-mc-server-manager"):
+        shutil.copy2(CADDYFILE, CADDYFILE + ".before-mc-server-manager")
+    write_caddyfile()
+    say("  Caddy is installed and switched off (the web portal isn't turned on yet).")
+    return False
+
+
+def fetch(url, limit=1 << 20):
+    req = urllib.request.Request(url, headers={"User-Agent": "mc-server-manager-setup"})
     with urllib.request.urlopen(req, timeout=60) as r:
-        key = r.read(1 << 20)
+        return r.read(limit)
+
+
+def checked_key(url, fpr, dearmor=False):
+    """Download a signing key and make sure it is the one with this fingerprint (Fail otherwise).
+    Returns the key as downloaded, or in binary form for apt."""
+    key = fetch(url)
     with tempfile.TemporaryDirectory() as home:
         os.chmod(home, 0o700)
         p = subprocess.run(["gpg", "--homedir", home, "--batch", "--with-colons", "--show-keys"],
                            input=key, capture_output=True)
         fprs = [l.split(b":")[9].decode() for l in p.stdout.splitlines() if l.startswith(b"fpr:")]
-        if not fprs or fprs[0] != CADDY_FPR:
+        if not fprs or fprs[0] != fpr:
             raise Fail("Caddy's signing key didn't have the expected fingerprint, so it wasn't trusted.")
-        say(f"  Caddy's signing key checked: {CADDY_FPR}")
+        say(f"  Caddy's signing key checked: {fpr}")
+        if not dearmor:
+            return key
         p = subprocess.run(["gpg", "--homedir", home, "--batch", "--dearmor"], input=key, capture_output=True)
         if p.returncode != 0:
             raise Fail("Caddy's signing key couldn't be read.")
+        return p.stdout
+
+
+def install_caddy_apt():
+    """Debian, Ubuntu and systems based on them: Caddy's apt repository, ranked first for Caddy."""
+    if not shutil.which("gpg"):
+        run(["apt-get", "install", "-y", "gnupg"])
+    key = checked_key(CADDY_KEY_URL, CADDY_FPR, dearmor=True)
     with open(CADDY_KEYRING, "wb") as f:
-        f.write(p.stdout)
+        f.write(key)
     os.chmod(CADDY_KEYRING, 0o644)
     with open(CADDY_LIST, "w") as f:
         f.write(f"# Caddy web server (added by Overworldly)\n"
@@ -539,19 +647,85 @@ def install_caddy():
             raise Fail(f"Caddy {installed} was installed, but not from Caddy's own repository.")
         say(f"  Caddy {installed} installed from Caddy's own repository.")
     except Fail:
-        for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN):
-            if os.path.exists(f):
-                os.remove(f)
+        remove_caddy_repo()
         raise
-    # off until the portal is turned on (the package starts it serving a welcome page on port 80)
+
+
+def rpm_repo_text(build):
+    """The repository file for dnf and zypper (both read this format). Its priority puts it
+    ahead of the system's own copy of Caddy, if it has one; dnf skips it if it can't be reached,
+    so the rest of the system's updates never wait on it."""
+    return (f"# Caddy web server (added by Overworldly)\n"
+            f"[{CADDY_RPM_REPO_ID}]\n"
+            f"name=Caddy web server (Caddy's own packages)\n"
+            f"baseurl={CADDY_RPM_BASE}{build}/\n"
+            "type=rpm-md\nenabled=1\nautorefresh=1\npriority=10\nskip_if_unavailable=True\n"
+            f"gpgcheck=1\nrepo_gpgcheck=0\ngpgkey=file://{CADDY_RPM_KEY}\n")
+
+
+def install_caddy_rpm(tool, build):
+    """Fedora, RHEL and its rebuilds, openSUSE Tumbleweed: Caddy's RPM repository. Its
+    signing key is checked and imported first, so the package manager trusts only that key
+    for it, and the package is checked afterwards to have come from there."""
+    try:
+        fetch(f"{CADDY_RPM_BASE}{build}/repodata/repomd.xml")
+    except OSError as e:
+        raise Fail(f"Caddy's repository has no packages for this system ({build}): {e}") from None
+    if not shutil.which("gpg"):
+        raise Fail("gpg is needed to check Caddy's signing key; install gnupg2 and try again.")
+    key = checked_key(CADDY_RPM_KEY_URL, CADDY_RPM_FPR)
+    os.makedirs(os.path.dirname(CADDY_RPM_KEY), exist_ok=True)
+    with open(CADDY_RPM_KEY, "wb") as f:
+        f.write(key)
+    os.chmod(CADDY_RPM_KEY, 0o644)
+    repo = CADDY_RPM_REPOS[tool]
+    os.makedirs(os.path.dirname(repo), exist_ok=True)
+    with open(repo, "w") as f:
+        f.write(rpm_repo_text(build))
+    os.chmod(repo, 0o644)
+    try:
+        run(["rpm", "--import", CADDY_RPM_KEY])
+        if tool == "dnf":
+            run(["dnf", "install", "-y", "caddy"])
+        else:
+            run(["zypper", "--non-interactive", "refresh", CADDY_RPM_REPO_ID])
+            run(["zypper", "--non-interactive", "install", "caddy"])
+        q = subprocess.run(["rpm", "-q", "--qf", "%{VENDOR}\\n%{VERSION}", "caddy"],
+                           capture_output=True, text=True).stdout.splitlines()
+        vendor, version = (q + ["", ""])[:2]
+        if vendor != CADDY_RPM_VENDOR:
+            raise Fail(f"Caddy {version} was installed, but not from Caddy's own repository.")
+        say(f"  Caddy {version} installed from Caddy's own repository.")
+    except Fail:
+        remove_caddy_repo()
+        raise
+
+
+def remove_caddy_repo():
+    """Take away Caddy's repository and signing key, if this set-up added them."""
+    for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN, *CADDY_RPM_REPOS.values()):
+        if os.path.exists(f):
+            os.remove(f)
+    if os.path.exists(CADDY_RPM_KEY):
+        os.remove(CADDY_RPM_KEY)
+        if shutil.which("rpmkeys") and run(["rpmkeys", "--delete", CADDY_RPM_FPR.lower()], check=False).returncode == 0:
+            return
+        run(["rpm", "-e", "--allmatches", "gpg-pubkey-" + CADDY_RPM_FPR[-8:].lower()], check=False)
+
+
+def remove_caddy():
+    """Uninstall Caddy, which this set-up installed, with the package manager it came from."""
     run(["systemctl", "disable", "--now", "caddy"], check=False)
-    os.makedirs(CADDY_SITE_DIR, exist_ok=True)
-    caddyfile = "/etc/caddy/Caddyfile"
-    if os.path.exists(caddyfile) and not os.path.exists(caddyfile + ".before-mc-server-manager"):
-        shutil.copy2(caddyfile, caddyfile + ".before-mc-server-manager")
-    write_caddyfile()
-    say("  Caddy is installed and switched off (the web portal isn't turned on yet).")
-    return False
+    if os.path.exists(CADDY_LIST) and shutil.which("apt-get"):
+        run(["apt-get", "remove", "-y", "caddy"], check=False, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+    elif os.path.exists(CADDY_RPM_REPOS["dnf"]) and shutil.which("dnf"):
+        run(["dnf", "remove", "-y", "caddy"], check=False)
+    elif os.path.exists(CADDY_RPM_REPOS["zypper"]) and shutil.which("zypper"):
+        run(["zypper", "--non-interactive", "remove", "caddy"], check=False)
+    remove_caddy_repo()
+    orig = CADDYFILE + ".before-mc-server-manager"
+    if os.path.exists(orig):
+        os.replace(orig, CADDYFILE)
 
 
 def write_caddyfile():
@@ -808,16 +982,9 @@ def cmd_uninstall(_args):
     if portal.get("enabled") and portal.get("port"):
         firewall(portal["port"], False)
     if info.get("caddy_preinstalled") is False:
-        run(["systemctl", "disable", "--now", "caddy"], check=False)
-    if info.get("caddy_preinstalled") is False and shutil.which("apt-get"):
-        run(["apt-get", "remove", "-y", "caddy"], check=False, env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
-        for f in (CADDY_LIST, CADDY_KEYRING, CADDY_PIN):
-            if os.path.exists(f):
-                os.remove(f)
-        orig = "/etc/caddy/Caddyfile.before-mc-server-manager"
-        if os.path.exists(orig):
-            os.replace(orig, "/etc/caddy/Caddyfile")
+        remove_caddy()
     shutil.rmtree(CADDY_SITE_DIR, ignore_errors=True)
+    selinux_portal(False)
 
     say(f"STEP 4/{steps}: Removing the service, the system user and the installed code")
     for f in (UNIT_FILE, POLICY_FILE):
@@ -884,7 +1051,27 @@ OLD_FIREWALL_COMMENTS = ("Worldkeeper portal", "Minecraft Server Manager portal"
 
 
 def firewall(port, allow):
-    """If the ufw firewall is on, let (or stop letting) the home network reach the portal."""
+    """If a firewall is on (ufw, or firewalld on Fedora, RHEL and openSUSE), let (or stop
+    letting) the home network reach the portal."""
+    firewall_ufw(port, allow)
+    firewall_firewalld(port, allow)
+
+
+def firewall_firewalld(port, allow):
+    """firewalld: a rule for each home network in the default zone, both for now and for after
+    a restart (without reloading firewalld, which would drop other programs' rules for now)."""
+    if not shutil.which("firewall-cmd"):
+        return
+    if subprocess.run(["firewall-cmd", "--state"], capture_output=True).returncode != 0:
+        return
+    for net in PRIVATE_NETS:
+        rule = f'rule family="ipv4" source address="{net}" port port="{int(port)}" protocol="tcp" accept'
+        for when in ([], ["--permanent"]):
+            run(["firewall-cmd"] + when + [("--add-rich-rule=" if allow else "--remove-rich-rule=") + rule],
+                check=False)
+
+
+def firewall_ufw(port, allow):
     if not shutil.which("ufw"):
         return
     st = subprocess.run(["ufw", "status"], capture_output=True, text=True).stdout
@@ -897,6 +1084,79 @@ def firewall(port, allow):
             run(["ufw", "delete"] + rule + [comment], check=False)
         if allow:
             run(["ufw"] + rule + [FIREWALL_COMMENT], check=False)
+
+
+def selinux_on():
+    """True if SELinux is on (Fedora, RHEL and openSUSE have it on by default)."""
+    return bool(shutil.which("selinuxenabled")) and subprocess.run(["selinuxenabled"]).returncode == 0
+
+
+def selinux_portal(allow):
+    """With SELinux on, Caddy may reach the portal's socket only with the app's small policy
+    module (SELINUX_RULES); it's added when the portal is turned on and taken away with the
+    set-up. Without SELinux, nothing is done."""
+    if not shutil.which("semodule"):
+        return
+    have = SELINUX_MODULE in subprocess.run(["semodule", "-l"], capture_output=True, text=True).stdout.split()
+    if allow and not have and selinux_on():
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, SELINUX_MODULE + ".cil")
+            with open(path, "w") as f:
+                f.write(SELINUX_RULES)
+            os.chmod(d, 0o755)
+            os.chmod(path, 0o644)
+            say("  Letting Caddy reach the portal under SELinux (this takes a moment)")
+            if run(["semodule", "-i", path], check=False).returncode != 0:
+                say("  SELinux's rules couldn't be added; if the portal doesn't answer, its log says why.")
+    elif not allow and have:
+        run(["semodule", "-r", SELINUX_MODULE], check=False)
+
+
+def selinux_port(port):
+    """With SELinux on, Caddy may only listen on web ports. 8443 is one already; another port
+    is labelled as a web port while the portal uses it (Fail if it can't be). Returns the port
+    if it was labelled here (so it's unlabelled again when the portal stops using it)."""
+    if not selinux_on():
+        return None
+    port = int(port)
+    have = selinux_web_ports()
+    if have is None:
+        if port != DEFAULT_PORT:
+            raise Fail(f"SELinux lets Caddy use port {DEFAULT_PORT}, but port {port} would need the semanage "
+                       "tool (policycoreutils-python-utils). Use port 8443, or install it and try again.")
+        return None
+    if port in have:
+        return None
+    if run(["semanage", "port", "-a", "-t", "http_port_t", "-p", "tcp", str(port)], check=False).returncode != 0:
+        raise Fail(f"SELinux keeps port {port} for another program. Choose another port, such as 8443.")
+    return port
+
+
+def selinux_port_free(port):
+    """Take away the web port label selinux_port gave a port."""
+    if port and shutil.which("semanage"):
+        run(["semanage", "port", "-d", "-t", "http_port_t", "-p", "tcp", str(int(port))], check=False)
+
+
+def selinux_web_ports():
+    """The TCP ports SELinux counts as web ports (http_port_t), or None without semanage."""
+    if not shutil.which("semanage"):
+        return None
+    out = subprocess.run(["semanage", "port", "-l"], capture_output=True, text=True).stdout
+    return parse_port_list(out, "http_port_t")
+
+
+def parse_port_list(text, kind):
+    """The TCP ports of one SELinux port type, from `semanage port -l`."""
+    ports = set()
+    for line in text.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0] == kind and parts[1] == "tcp":
+            for item in parts[2].split(","):
+                lo, _, hi = item.strip().partition("-")
+                if lo.isdigit():
+                    ports.update(range(int(lo), int(hi or lo) + 1))
+    return ports
 
 
 MAX_CERT = 64 * 1024
@@ -965,12 +1225,19 @@ def portal_on(o, info, port, step_prefix="STEP"):
     if not 1024 <= port <= 65535:
         raise Fail("Choose a port from 1024 to 65535.")
     if not shutil.which("caddy"):
-        raise Fail("Caddy isn't installed.")
+        # Caddy couldn't be installed when remote access was set up (or was removed since)
+        say("  Caddy isn't installed, so it's installed first.")
+        info["caddy_preinstalled"] = install_caddy()
+        write_json(INSTALL_FILE, info, 0o644)
     steps = 4
     say(f"{step_prefix} 1/{steps}: Writing Caddy's settings")
     old = load_json(PORTAL_FILE, {}) or {}
     if old.get("enabled") and old.get("port") and old.get("port") != port:
         firewall(old.get("port"), False)
+    labelled = old.get("selinux_port")
+    if labelled and labelled != port:
+        selinux_port_free(labelled)
+        labelled = None
     if caddyfile_is_ours_or_missing() or not info.get("caddy_preinstalled"):
         write_caddyfile()           # always the current version of the app's own settings
     else:
@@ -985,7 +1252,8 @@ def portal_on(o, info, port, step_prefix="STEP"):
     os.chmod(CADDY_SITE_DIR + "/portal.caddy", 0o644)
     try:
         run(["caddy", "validate", "--config", CADDYFILE, "--adapter", "caddyfile"])
-        write_json(PORTAL_FILE, {"enabled": True, "port": port, "names": names,
+        labelled = selinux_port(port) or labelled
+        write_json(PORTAL_FILE, {"enabled": True, "port": port, "names": names, "selinux_port": labelled,
                                  "changed": time.strftime("%Y-%m-%dT%H:%M:%S")}, 0o644)
 
         say(f"{step_prefix} 2/{steps}: Starting the portal in the background service")
@@ -998,6 +1266,7 @@ def portal_on(o, info, port, step_prefix="STEP"):
 
         say(f"{step_prefix} 3/{steps}: Starting Caddy")
         run(["usermod", "-a", "-G", PORTAL_GROUP, "caddy"])
+        selinux_portal(True)
         run(["systemctl", "enable", "caddy"])
         run(["systemctl", "restart", "caddy"])
         firewall(port, True)
@@ -1038,7 +1307,9 @@ def portal_off(o, info, quiet=False):
         run(["systemctl", "disable", "--now", "caddy"], check=False)
     if old.get("port"):
         firewall(old["port"], False)
-    write_json(PORTAL_FILE, dict(old, enabled=False, changed=time.strftime("%Y-%m-%dT%H:%M:%S")), 0o644)
+    selinux_port_free(old.get("selinux_port"))
+    write_json(PORTAL_FILE, dict(old, enabled=False, selinux_port=None,
+                                 changed=time.strftime("%Y-%m-%dT%H:%M:%S")), 0o644)
     if not quiet:
         say("STEP 2/2: Stopping the portal in the background service")
     try:
